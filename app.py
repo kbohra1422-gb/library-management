@@ -1143,6 +1143,120 @@ def about_page():
     return render_template("about.html", active_page="about")
 
 
+# ==========================================================
+# RESTful JSON API Endpoints
+# ==========================================================
+
+@app.route("/api/v1/stats", methods=["GET"])
+def api_stats():
+    """Returns library summary statistics in JSON format."""
+    conn = get_db_connection()
+    total_books = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+    available_books = conn.execute("SELECT COUNT(*) FROM books WHERE status = 'Available'").fetchone()[0]
+    borrowed_books = conn.execute("SELECT COUNT(*) FROM books WHERE status = 'Borrowed'").fetchone()[0]
+    total_members = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
+    pending_reservations = conn.execute("SELECT COUNT(*) FROM reservations WHERE status = 'Pending'").fetchone()[0]
+    total_ebooks = conn.execute("SELECT COUNT(*) FROM books WHERE pdf_url IS NOT NULL AND pdf_url != ''").fetchone()[0]
+    conn.close()
+
+    return jsonify({
+        "status": "success",
+        "data": {
+            "total_books": total_books,
+            "available_books": available_books,
+            "borrowed_books": borrowed_books,
+            "total_members": total_members,
+            "pending_reservations": pending_reservations,
+            "total_ebooks": total_ebooks
+        }
+    })
+
+
+@app.route("/api/v1/books", methods=["GET"])
+def api_books_list():
+    """Returns filtered books list in JSON format."""
+    query = request.args.get("q", "").strip()
+    category = request.args.get("category", "").strip()
+    status = request.args.get("status", "").strip()
+    limit = request.args.get("limit", 50, type=int)
+
+    sql = "SELECT * FROM books WHERE 1=1"
+    params = []
+
+    if query:
+        sql += " AND (title LIKE ? OR author LIKE ? OR isbn LIKE ?)"
+        pattern = f"%{query}%"
+        params.extend([pattern, pattern, pattern])
+
+    if category:
+        sql += " AND category = ?"
+        params.append(category)
+
+    if status:
+        sql += " AND status = ?"
+        params.append(status)
+
+    sql += " ORDER BY id DESC LIMIT ?"
+    params.append(min(limit, 200))
+
+    conn = get_db_connection()
+    rows = conn.execute(sql, params).fetchall()
+    conn.close()
+
+    books_list = [dict(row) for row in rows]
+    return jsonify({
+        "status": "success",
+        "count": len(books_list),
+        "data": books_list
+    })
+
+
+@app.route("/api/v1/books/<int:book_id>", methods=["GET"])
+def api_book_detail(book_id):
+    """Returns a specific book record with review summary in JSON format."""
+    conn = get_db_connection()
+    book = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+    if not book:
+        conn.close()
+        return jsonify({"status": "error", "message": "Book not found"}), 404
+
+    reviews = conn.execute("SELECT * FROM reviews WHERE book_id = ? ORDER BY id DESC", (book_id,)).fetchall()
+    avg_rating_row = conn.execute("SELECT AVG(rating) as avg_rating, COUNT(*) as count FROM reviews WHERE book_id = ?", (book_id,)).fetchone()
+    conn.close()
+
+    book_dict = dict(book)
+    book_dict["reviews"] = [dict(r) for r in reviews]
+    book_dict["avg_rating"] = round(avg_rating_row["avg_rating"], 1) if avg_rating_row["avg_rating"] else None
+    book_dict["review_count"] = avg_rating_row["count"]
+
+    return jsonify({
+        "status": "success",
+        "data": book_dict
+    })
+
+
+@app.route("/api/v1/members", methods=["GET"])
+def api_members_list():
+    """Returns library members in JSON format."""
+    search = request.args.get("q", "").strip()
+    conn = get_db_connection()
+    if search:
+        pattern = f"%{search}%"
+        members = conn.execute(
+            "SELECT * FROM members WHERE name LIKE ? OR email LIKE ? ORDER BY name ASC",
+            (pattern, pattern)
+        ).fetchall()
+    else:
+        members = conn.execute("SELECT * FROM members ORDER BY name ASC").fetchall()
+    conn.close()
+
+    return jsonify({
+        "status": "success",
+        "count": len(members),
+        "data": [dict(m) for m in members]
+    })
+
+
 if __name__ == "__main__":
     init_db()
     app.run(debug=True)
