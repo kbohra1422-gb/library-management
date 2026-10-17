@@ -8,24 +8,9 @@
 </head>
 <body>
 
-    <!-- Sticky Navigation Bar -->
-    <nav class="navbar">
-        <div class="nav-container">
-            <a href="/" class="brand">
-                <span class="brand-icon">📚</span>
-                <span>LibManager</span>
-            </a>
-            <div class="nav-links">
-                <a href="/" class="nav-item">Dashboard</a>
-                <a href="/help" class="nav-item active">Help & FAQ</a>
-                <a href="/about" class="nav-item">About Project</a>
-                <button type="button" id="theme-toggle" class="theme-btn" onclick="toggleTheme()" title="Toggle Dark / Light Theme">
-                    <span id="theme-icon">🌙</span>
-                    <span id="theme-label">Dark</span>
-                </button>
-            </div>
-        </div>
-    </nav>
+    {% set active_page = 'help' %}
+    {% include 'navbar.html' %}
+
 
     <div class="container" style="max-width: 850px;">
 
@@ -74,7 +59,7 @@
         </div>
 
         <div style="text-align: center; margin-top: 2rem;">
-            <a href="/" class="btn btn-primary">⬅ Back to Dashboard</a>
+            <a href="/home" class="btn btn-primary">⬅ Back to Dashboard</a>
         </div>
 
     </div>
