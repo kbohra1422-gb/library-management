@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>LibManager - Modern Library Management & Digital Portal</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+    {% set active_page = 'home' %}
+    {% include 'navbar.html' %}
+
+    <div class="container">
+
+        <!-- Flash Messages -->
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}">
+                            <span>{{ message }}</span>
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <!-- Immersive Hero Section -->
+        <div class="home-hero">
+            <div class="hero-pill">
+                <span>✨</span> Next-Generation Library & Digital Reader
+            </div>
+            
+            <h1 class="home-hero-title">
+                Empowering Knowledge with <span>Smart Library Management</span>
+            </h1>
+            
+            <p class="home-hero-desc">
+                Discover physical books, read instant digital e-books, track real-time circulations, auto-fetch book details via ISBN, and manage members all in one seamless portal.
+            </p>
+
+            <!-- Hero Global Search Bar -->
+            <div class="hero-search-wrapper">
+                <form action="/books" method="GET" class="hero-search-form">
+                    <input type="text" name="q" class="hero-search-input" placeholder="🔍 Search by title, author, category, or ISBN..." autocomplete="off">
+                    <button type="submit" class="hero-search-btn">
+                        <span>Search</span> ➔
+                    </button>
+                </form>
+            </div>
+
+            <!-- Quick Category Tags -->
+            {% if categories %}
+            <div class="hero-quick-tags">
+                <span>Popular Categories:</span>
+                {% for cat in categories[:6] %}
+                    <a href="/books?category={{ cat }}" class="hero-tag">{{ cat }}</a>
+                {% endfor %}
+            </div>
+            {% endif %}
+
+            <!-- Call to Actions -->
+            <div style="display: flex; gap: 0.75rem; margin-top: 1.75rem; flex-wrap: wrap; justify-content: center;">
+                <a href="/books" class="btn btn-primary" style="padding: 0.75rem 1.4rem; font-size: 0.95rem; font-weight: 700;">
+                    📚 Browse Books Catalog
+                </a>
+                {% if not current_user %}
+                    <a href="/login" class="btn btn-secondary" style="padding: 0.75rem 1.4rem; font-size: 0.95rem; font-weight: 700;">
+                        🔑 Member / Admin Login
+                    </a>
+                    <a href="/register" class="btn btn-outline" style="border: 1px solid var(--border); padding: 0.75rem 1.4rem; font-size: 0.95rem; font-weight: 600; text-decoration: none; border-radius: var(--radius-sm); color: var(--text-primary);">
+                        ✨ Create Account
+                    </a>
+                {% else %}
+                    <a href="/profile" class="btn btn-secondary" style="padding: 0.75rem 1.4rem; font-size: 0.95rem; font-weight: 700;">
+                        👤 My Account Dashboard
+                    </a>
+                {% endif %}
+            </div>
+        </div>
+
+        <!-- User Greeting Card (if logged in) -->
+        {% if current_user %}
+        <div class="card" style="margin-bottom: 2rem; background: var(--surface); border-left: 5px solid var(--primary); box-shadow: var(--shadow-card);">
+            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1.25rem;">
+                <div style="display: flex; align-items: center; gap: 1rem;">
+                    <div style="width: 52px; height: 52px; border-radius: 50%; background: var(--primary-gradient); color: #fff; font-size: 1.5rem; font-weight: 800; display: flex; align-items: center; justify-content: center; box-shadow: 0 4px 12px rgba(99,102,241,0.35); flex-shrink: 0;">
+                        {{ (current_user.full_name or current_user.username)[0]|upper }}
+                    </div>
+                    <div>
+                        <h3 style="margin-bottom: 0.2rem; font-size: 1.25rem;">
+                            👋 Welcome back, <strong>{{ current_user.full_name or current_user.username }}</strong>!
+                        </h3>
+                        <p style="color: var(--text-secondary); font-size: 0.9rem;">
+                            Account: <span class="role-badge role-{{ current_user.role|lower }}">{{ current_user.role }}</span> &bull; 
+                            {% if current_user.role in ['Admin', 'Librarian'] %}
+                                Full administrative privileges active.
+                            {% else %}
+                                Access digital e-books, track borrowed titles & reserve copies.
+                            {% endif %}
+                        </p>
+                    </div>
+                </div>
+                <div style="display: flex; gap: 0.6rem; flex-wrap: wrap;">
+                    {% if current_user.role in ['Admin', 'Librarian'] %}
+                        <a href="/books" class="btn btn-primary btn-sm">➕ Add / Manage Books</a>
+                        <a href="/borrow" class="btn btn-secondary btn-sm">🔄 Issue / Return</a>
+                        <a href="/analytics" class="btn btn-secondary btn-sm">📊 Analytics</a>
+                    {% else %}
+                        <a href="/books" class="btn btn-primary btn-sm">📖 Explore Books</a>
+                        <a href="/reservations" class="btn btn-secondary btn-sm">📌 My Reservations</a>
+                        <a href="/profile" class="btn btn-secondary btn-sm">👤 My Profile</a>
+                    {% endif %}
+                </div>
+            </div>
+
+            {% if user_borrows %}
+                <div style="margin-top: 1rem; padding-top: 1rem; border-top: 1px dashed var(--border);">
+                    <h4 style="font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--warning);">⚠️ Your Active Borrowed Books:</h4>
+                    <ul style="padding-left: 1.25rem; font-size: 0.88rem; color: var(--text-secondary);">
+                        {% for ub in user_borrows %}
+                            <li>
+                                <strong>{{ ub.book_title }}</strong> (Due on: {{ ub.due_date }})
+                            </li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
+        </div>
+        {% endif %}
+
+        <!-- Live Statistics Counter Grid -->
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-icon icon-purple">📚</div>
+                <div class="stat-info">
+                    <h4>Total Books</h4>
+                    <div class="stat-value">{{ stats.total }}</div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon icon-green">✅</div>
+                <div class="stat-info">
+                    <h4>Available Copies</h4>
+                    <div class="stat-value">{{ stats.available }}</div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon icon-orange">⏳</div>
+                <div class="stat-info">
+                    <h4>Issued / Borrowed</h4>
+                    <div class="stat-value">{{ stats.borrowed }}</div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon icon-blue">👥</div>
+                <div class="stat-info">
+                    <h4>Active Members</h4>
+                    <div class="stat-value">{{ stats.members }}</div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon" style="background: rgba(139, 92, 246, 0.15); color: #8b5cf6;">📖</div>
+                <div class="stat-info">
+                    <h4>Digital E-Books</h4>
+                    <div class="stat-value">{{ stats.ebooks }}</div>
+                </div>
+            </div>
+
+            <div class="stat-card">
+                <div class="stat-icon" style="background: rgba(236, 72, 153, 0.15); color: #ec4899;">📌</div>
+                <div class="stat-info">
+                    <h4>Reservations</h4>
+                    <div class="stat-value">{{ stats.reservations }}</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- Quick Access Service Tiles -->
+        <div class="quick-action-strip">
+            <a href="/books" class="action-tile">
+                <div class="action-tile-icon icon-purple">📚</div>
+                <div class="action-tile-info">
+                    <h4>Books Catalog</h4>
+                    <p>Search, filter & organize titles</p>
+                </div>
+            </a>
+
+            <a href="/borrow" class="action-tile">
+                <div class="action-tile-icon icon-green">🔄</div>
+                <div class="action-tile-info">
+                    <h4>Issue & Return</h4>
+                    <p>Fast checkout & automatic late fines</p>
+                </div>
+            </a>
+
+            <a href="/members" class="action-tile">
+                <div class="action-tile-icon icon-blue">👥</div>
+                <div class="action-tile-info">
+                    <h4>Member Directory</h4>
+                    <p>Students, faculty & staff records</p>
+                </div>
+            </a>
+
+            <a href="/reservations" class="action-tile">
+                <div class="action-tile-icon icon-orange">📌</div>
+                <div class="action-tile-info">
+                    <h4>Reservations</h4>
+                    <p>Queue popular borrowed books</p>
+                </div>
+            </a>
+        </div>
+
+        <!-- Featured & Recently Added Books Section -->
+        <div class="section-header" id="featured-books">
+            <div>
+                <h2 class="section-title">✨ Featured & Recent Books</h2>
+                <p class="section-subtitle">Explore latest arrivals in our collection with digital reading support.</p>
+            </div>
+            <a href="/books" class="btn btn-secondary btn-sm">View All {{ stats.total }} Books ➔</a>
+        </div>
+
+        <div class="books-cards-grid">
+            {% for book in recent_books %}
+            <div class="book-card">
+                <div class="book-card-cover">
+                    {% if book.cover_url %}
+                        <img src="{{ book.cover_url }}" alt="{{ book.title }}" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
+                        <div class="book-cover-placeholder-lg" style="display: none;">📖</div>
+                    {% else %}
+                        <div class="book-cover-placeholder-lg">📖</div>
+                    {% endif %}
+
+                    <div class="book-card-badges">
+                        <span class="status-badge {% if book.status == 'Available' %}status-available{% else %}status-borrowed{% endif %}">
+                            {{ book.status }}
+                        </span>
+                        {% if book.pdf_url %}
+                            <span class="badge" style="background: rgba(99, 102, 241, 0.9); color: #fff; font-size: 0.7rem;">
+                                📄 E-Book
+                            </span>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <div class="book-card-body">
+                    <span class="book-card-category">{{ book.category }}</span>
+                    <h4 class="book-card-title" title="{{ book.title }}">{{ book.title }}</h4>
+                    <p class="book-card-author">By {{ book.author }}</p>
+
+                    <div class="book-card-actions">
+                        {% if book.pdf_url %}
+                            <a href="{{ url_for('e_book_reader', book_id=book.id) }}" class="btn btn-primary btn-sm btn-block" style="text-align: center;">
+                                📖 Read Online
+                            </a>
+                        {% else %}
+                            <a href="/borrow" class="btn btn-secondary btn-sm btn-block" style="text-align: center;">
+                                🔄 Borrow
+                            </a>
+                        {% endif %}
+                        <a href="{{ url_for('book_reviews', book_id=book.id) }}" class="btn btn-secondary btn-sm" title="View reviews & ratings">
+                            ⭐
+                        </a>
+                    </div>
+                </div>
+            </div>
+            {% endfor %}
+        </div>
+
+        <!-- Core Features Highlight Grid -->
+        <div class="section-header" style="margin-top: 1.5rem;">
+            <div>
+                <h2 class="section-title">🚀 Core Capabilities & Highlights</h2>
+                <p class="section-subtitle">Built with modern Python Flask, SQLite, and glassmorphic UI architecture.</p>
+            </div>
+        </div>
+
+        <div class="features-grid">
+            <div class="feature-box">
+                <div class="feature-icon-bubble icon-purple">🔍</div>
+                <h4>Instant ISBN Auto-Fetch</h4>
+                <p>Type or paste any 10 or 13-digit ISBN code. LibManager automatically queries the Open Library API to populate title, authors, subject tags, and cover images.</p>
+            </div>
+
+            <div class="feature-box">
+                <div class="feature-icon-bubble icon-blue">📖</div>
+                <h4>Built-in E-Book PDF Reader</h4>
+                <p>Upload digital PDF editions of textbooks and research materials. Students and patrons can read books directly inside their browser with full-screen support.</p>
+            </div>
+
+            <div class="feature-box">
+                <div class="feature-icon-bubble icon-green">⏱️</div>
+                <h4>Automated Fines & Due Dates</h4>
+                <p>System automatically calculates 14-day borrowing windows and dynamically computes overdue fines at ₹5 per day upon book returns.</p>
+            </div>
+
+            <div class="feature-box">
+                <div class="feature-icon-bubble icon-orange">👥</div>
+                <h4>Role-Based Access Control</h4>
+                <p>Secure login authentication for Administrators, Librarians, Faculty, and Students with hashed passwords and personalized dashboards.</p>
+            </div>
+
+            <div class="feature-box">
+                <div class="feature-icon-bubble" style="background: rgba(139, 92, 246, 0.15); color: #8b5cf6;">📊</div>
+                <h4>Visual Analytics & Charts</h4>
+                <p>Interactive category distributions, borrowing trends, and member demographics powered by responsive visual dashboards.</p>
+            </div>
+
+            <div class="feature-box">
+                <div class="feature-icon-bubble" style="background: rgba(236, 72, 153, 0.15); color: #ec4899;">🧾</div>
+                <h4>Printable QR Loan Receipts</h4>
+                <p>Generate verifiable loan receipts complete with digital QR codes, issue records, member contacts, and return due dates.</p>
+            </div>
+        </div>
+
+        <!-- Recent Reviews Snippet (if available) -->
+        {% if recent_reviews %}
+        <div class="section-header" style="margin-top: 1.5rem;">
+            <div>
+                <h2 class="section-title">⭐ Recent Reader Reviews</h2>
+                <p class="section-subtitle">What students and patrons are saying about titles in our library.</p>
+            </div>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 1.25rem; margin-bottom: 2.5rem;">
+            {% for r in recent_reviews %}
+            <div class="card" style="padding: 1.25rem;">
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.5rem;">
+                    <strong style="color: var(--primary);">{{ r.reviewer_name }}</strong>
+                    <span style="color: #f59e0b; font-size: 0.9rem;">
+                        {% for _ in range(r.rating) %}★{% endfor %}{% for _ in range(5 - r.rating) %}☆{% endfor %}
+                    </span>
+                </div>
+                <div style="font-size: 0.85rem; color: var(--text-muted); margin-bottom: 0.5rem;">
+                    On <a href="/reviews/{{ r.book_id }}" style="color: var(--text-primary); text-decoration: none; font-weight: 600;">{{ r.book_title }}</a>
+                </div>
+                <p style="font-size: 0.9rem; color: var(--text-secondary); font-style: italic;">
+                    "{{ r.comment }}"
+                </p>
+            </div>
+            {% endfor %}
+        </div>
+        {% endif %}
+
+        <!-- Bottom Call to Action Card -->
+        <div class="card" style="text-align: center; padding: 2.5rem; background: var(--surface); border: 2px dashed var(--glass-border); margin-top: 1rem;">
+            <h2 style="font-size: 1.6rem; margin-bottom: 0.5rem;">Ready to Manage or Read Books?</h2>
+            <p style="color: var(--text-secondary); margin-bottom: 1.5rem; max-width: 600px; margin-left: auto; margin-right: auto;">
+                Access our full collection of books, manage member accounts, or sign in to perform administrative tasks.
+            </p>
+            <div style="display: flex; gap: 0.75rem; justify-content: center; flex-wrap: wrap;">
+                <a href="/books" class="btn btn-primary" style="padding: 0.75rem 1.5rem; font-weight: 700;">
+                    📚 Open Books Catalog
+                </a>
+                {% if not current_user %}
+                    <a href="/login" class="btn btn-secondary" style="padding: 0.75rem 1.5rem; font-weight: 700;">
+                        🔑 Log In Now
+                    </a>
+                {% endif %}
+            </div>
+        </div>
+
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <p>&copy; 2026 LibManager &bull; Modern Library Management System &bull; Built with Flask & SQLite</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+
+        function updateThemeUI() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const icon = document.getElementById('theme-icon');
+            const label = document.getElementById('theme-label');
+            if (icon && label) {
+                icon.textContent = currentTheme === 'dark' ? '☀️' : '🌙';
+                label.textContent = currentTheme === 'dark' ? 'Light' : 'Dark';
+            }
+        }
+
+        function toggleTheme() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            updateThemeUI();
+        }
+
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>
