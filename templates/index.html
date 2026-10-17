@@ -8,28 +8,9 @@
 </head>
 <body>
 
-    <!-- Sticky Navigation Bar -->
-    <nav class="navbar">
-        <div class="nav-container">
-            <a href="/" class="brand">
-                <span class="brand-icon">📚</span>
-                <span>LibManager</span>
-            </a>
-            <div class="nav-links">
-                <a href="/" class="nav-item active">Books Catalog</a>
-                <a href="/members" class="nav-item">Members</a>
-                <a href="/borrow" class="nav-item">Issue / Return</a>
-                <a href="/reservations" class="nav-item">Reservations</a>
-                <a href="/analytics" class="nav-item">Analytics</a>
-                <a href="/help" class="nav-item">Help & FAQ</a>
-                <a href="/about" class="nav-item">About Project</a>
-                <button type="button" id="theme-toggle" class="theme-btn" onclick="toggleTheme()" title="Toggle Dark / Light Theme">
-                    <span id="theme-icon">🌙</span>
-                    <span id="theme-label">Dark</span>
-                </button>
-            </div>
-        </div>
-    </nav>
+    {% set active_page = 'books' %}
+    {% include 'navbar.html' %}
+
 
     <div class="container">
 
@@ -95,16 +76,16 @@
                 <h3 class="card-title">➕ Add New Book</h3>
                 
                 <!-- ISBN Quick Fetch Box -->
-                <div style="background: rgba(0,123,255,0.08); padding: 10px; border-radius: 8px; margin-bottom: 15px; border: 1px solid rgba(0,123,255,0.2);">
-                    <label for="isbn_fetch" style="font-size: 0.85em; font-weight: bold; margin-bottom: 4px; display: block;">🔍 Auto-Fetch Details via ISBN</label>
-                    <div style="display: flex; gap: 6px;">
-                        <input type="text" id="isbn_fetch" placeholder="e.g. 9780132350884" style="flex: 1; padding: 6px 10px; border-radius: 6px; border: 1px solid #ccc; font-size: 0.9em;">
-                        <button type="button" class="btn btn-secondary btn-sm" onclick="fetchIsbnDetails()" id="btn-fetch-isbn">Fetch</button>
+                <div style="background: var(--primary-light); padding: 1rem; border-radius: var(--radius-md); margin-bottom: 1.25rem; border: 1px solid var(--primary-border);">
+                    <label for="isbn_fetch" style="font-size: 0.82rem; font-weight: 800; margin-bottom: 0.45rem; display: block; text-transform: uppercase; letter-spacing: 0.05em; color: var(--primary);">🔍 Auto-Fetch Details via ISBN</label>
+                    <div style="display: flex; gap: 8px;">
+                        <input type="text" id="isbn_fetch" placeholder="Enter ISBN (e.g. 9780132350884)" class="form-control" style="font-size: 0.9rem; padding: 0.55rem 0.85rem;">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="fetchIsbnDetails()" id="btn-fetch-isbn" style="white-space: nowrap;">⚡ Fetch</button>
                     </div>
-                    <small id="isbn-msg" style="display: block; font-size: 0.78em; margin-top: 4px; color: var(--text-color); opacity: 0.8;"></small>
+                    <small id="isbn-msg" style="display: block; font-size: 0.8rem; margin-top: 0.4rem; color: var(--text-secondary);"></small>
                 </div>
 
-                <form action="/add" method="POST">
+                <form action="/add" method="POST" enctype="multipart/form-data">
                     
                     <div class="form-group">
                         <label for="title">Book Title *</label>
@@ -132,6 +113,16 @@
                     </div>
 
                     <div class="form-group">
+                        <label for="pdf_file">📄 Upload E-Book (PDF File)</label>
+                        <input type="file" id="pdf_file" name="pdf_file" class="form-control" accept=".pdf">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="pdf_url">🔗 Or E-Book PDF URL</label>
+                        <input type="url" id="pdf_url" name="pdf_url" class="form-control" placeholder="https://example.com/book.pdf">
+                    </div>
+
+                    <div class="form-group">
                         <label for="status">Initial Status</label>
                         <select id="status" name="status" class="form-control">
                             <option value="Available" selected>Available</option>
@@ -147,7 +138,7 @@
             <div>
                 
                 <!-- Filter and Search Controls -->
-                <form method="GET" action="/" class="filter-bar" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 1.25rem;">
+                <form method="GET" action="/books" class="filter-bar" style="display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 1.25rem;">
                     <input 
                         type="text" 
                         name="q" 
@@ -180,7 +171,7 @@
 
                     <button type="submit" class="btn btn-primary">Filter</button>
                     {% if search_query or selected_category or selected_status or selected_sort != 'newest' %}
-                        <a href="/" class="btn btn-secondary">Reset</a>
+                        <a href="/books" class="btn btn-secondary">Reset</a>
                     {% endif %}
                     <a href="/export/csv?q={{ search_query }}&category={{ selected_category }}&status={{ selected_status }}" class="btn btn-secondary" title="Export matching books to CSV">📥 CSV</a>
                 </form>
