@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Sign In &bull; LibManager Pro Portal</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+    {% set active_page = 'login' %}
+    {% include 'navbar.html' %}
+
+    <div class="auth-wrapper">
+        <!-- Ambient Glowing Orbs -->
+        <div class="auth-ambient-glow orb-1"></div>
+        <div class="auth-ambient-glow orb-2"></div>
+
+        <div class="auth-card">
+            <div class="auth-header">
+                <div class="auth-icon-badge">🔐</div>
+                <h2 class="auth-title">Welcome Back</h2>
+                <p class="auth-subtitle">Sign in to access catalog, circulations & digital e-books</p>
+            </div>
+
+            <!-- Flash Messages -->
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <div class="flash-messages">
+                        {% for category, message in messages %}
+                            <div class="alert alert-{{ category }}">
+                                <span>{{ message }}</span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+
+            <!-- Interactive Quick Demo Logins -->
+            <div class="demo-section">
+                <div class="demo-header">
+                    <span class="demo-chip">⚡ Fast Demo Logins</span>
+                    <span class="demo-hint">Click a card to auto-fill</span>
+                </div>
+                <div class="demo-grid">
+                    <button type="button" class="demo-card" onclick="fillCredentials('admin', 'admin123')" title="Auto-fill Administrator credentials">
+                        <div class="demo-card-icon">👑</div>
+                        <div class="demo-card-content">
+                            <div class="demo-card-role">Administrator</div>
+                            <div class="demo-card-creds">admin &bull; admin123</div>
+                        </div>
+                        <span class="demo-fill-btn">Fill ➔</span>
+                    </button>
+                    <button type="button" class="demo-card" onclick="fillCredentials('student', 'student123')" title="Auto-fill Student credentials">
+                        <div class="demo-card-icon">🎓</div>
+                        <div class="demo-card-content">
+                            <div class="demo-card-role">Student</div>
+                            <div class="demo-card-creds">student &bull; student123</div>
+                        </div>
+                        <span class="demo-fill-btn">Fill ➔</span>
+                    </button>
+                </div>
+            </div>
+
+            <!-- Login Form -->
+            <form action="{{ url_for('login_page') }}" method="POST">
+                <input type="hidden" name="next" value="{{ request.args.get('next', '') }}">
+
+                <div class="form-group">
+                    <label for="username">Username or Email Address</label>
+                    <input type="text" id="username" name="username" class="form-control" placeholder="Enter username or email" value="{{ prefill_user or '' }}" required autofocus autocomplete="username">
+                </div>
+
+                <div class="form-group">
+                    <label for="password">Account Password</label>
+                    <div class="password-input-wrap">
+                        <input type="password" id="password" name="password" class="form-control" placeholder="Enter your password" required autocomplete="current-password">
+                        <button type="button" class="pwd-toggle-btn" onclick="togglePasswordVisibility()" title="Show/Hide Password" aria-label="Toggle password visibility">👁️</button>
+                    </div>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1.5rem; font-size: 0.88rem;">
+                    <label style="display: flex; align-items: center; gap: 0.5rem; cursor: pointer; color: var(--text-secondary); user-select: none;">
+                        <input type="checkbox" name="remember" value="1" style="accent-color: var(--primary); width: 16px; height: 16px; border-radius: 4px;">
+                        <span>Remember session</span>
+                    </label>
+                    <a href="/help" style="color: var(--primary); text-decoration: none; font-weight: 600;">Forgot password?</a>
+                </div>
+
+                <button type="submit" class="btn btn-primary btn-block" style="padding: 0.88rem; font-size: 1.02rem; font-weight: 800;">
+                    🚀 Sign In to Account
+                </button>
+            </form>
+
+            <div class="auth-footer">
+                <p>New to LibManager? <a href="{{ url_for('register_page') }}">Create your free account</a></p>
+                <p style="margin-top: 0.6rem; color: var(--text-muted); font-size: 0.82rem;">🔒 Secure 256-bit hashed authentication &bull; Role-based portal</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Pro &bull; Enterprise Library Management Portal</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+
+        function updateThemeUI() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const icon = document.getElementById('theme-icon');
+            const label = document.getElementById('theme-label');
+            if (icon && label) {
+                icon.textContent = currentTheme === 'dark' ? '☀️' : '🌙';
+                label.textContent = currentTheme === 'dark' ? 'Light' : 'Dark';
+            }
+        }
+
+        function toggleTheme() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            updateThemeUI();
+        }
+
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+
+        function fillCredentials(user, pass) {
+            const userInp = document.getElementById('username');
+            const passInp = document.getElementById('password');
+            userInp.value = user;
+            passInp.value = pass;
+            
+            // Visual pulse feedback
+            userInp.style.borderColor = 'var(--primary)';
+            passInp.style.borderColor = 'var(--primary)';
+            setTimeout(() => {
+                userInp.style.borderColor = '';
+                passInp.style.borderColor = '';
+            }, 500);
+        }
+
+        function togglePasswordVisibility() {
+            const pwdInput = document.getElementById('password');
+            if (pwdInput.type === 'password') {
+                pwdInput.type = 'text';
+            } else {
+                pwdInput.type = 'password';
+            }
+        }
+    </script>
+</body>
+</html>
