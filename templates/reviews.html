@@ -8,28 +8,9 @@
 </head>
 <body>
 
-    <!-- Sticky Navigation Bar -->
-    <nav class="navbar">
-        <div class="nav-container">
-            <a href="/" class="brand">
-                <span class="brand-icon">📚</span>
-                <span>LibManager</span>
-            </a>
-            <div class="nav-links">
-                <a href="/" class="nav-item">Books Catalog</a>
-                <a href="/members" class="nav-item">Members</a>
-                <a href="/borrow" class="nav-item">Issue / Return</a>
-                <a href="/reservations" class="nav-item">Reservations</a>
-                <a href="/analytics" class="nav-item">Analytics</a>
-                <a href="/help" class="nav-item">Help & FAQ</a>
-                <a href="/about" class="nav-item">About</a>
-                <button type="button" id="theme-toggle" class="theme-btn" onclick="toggleTheme()" title="Toggle Dark / Light Theme">
-                    <span id="theme-icon">🌙</span>
-                    <span id="theme-label">Dark</span>
-                </button>
-            </div>
-        </div>
-    </nav>
+    {% set active_page = 'books' %}
+    {% include 'navbar.html' %}
+
 
     <div class="container">
 
@@ -94,7 +75,7 @@
                     </div>
 
                     <button type="submit" class="btn btn-primary btn-block">Submit Review</button>
-                    <a href="/" class="btn btn-secondary btn-block" style="margin-top: 8px;">⬅️ Back to Catalog</a>
+                    <a href="/books" class="btn btn-secondary btn-block" style="margin-top: 8px;">⬅️ Back to Catalog</a>
                 </form>
             </div>
 
