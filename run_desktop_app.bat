@@ -1,5 +1,16 @@
 @echo off
-title Library Management System - Desktop App
-echo Launching Desktop Application...
+title 📚 LibManager - Library Management Desktop Application
+cls
+echo ========================================================
+echo   📚 LibManager - Desktop Application Edition
+echo ========================================================
+echo.
+echo Launching LibManager Desktop Application window...
+echo.
 python main.py
-pause
+if %ERRORLEVEL% NEQ 0 (
+    echo.
+    echo [ERROR] An error occurred while running the application.
+    pause
+)
+
