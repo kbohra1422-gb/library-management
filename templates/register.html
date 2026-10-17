@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Create Account &bull; LibManager Pro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+    {% set active_page = 'register' %}
+    {% include 'navbar.html' %}
+
+    <div class="auth-wrapper">
+        <!-- Ambient Glowing Orbs -->
+        <div class="auth-ambient-glow orb-1"></div>
+        <div class="auth-ambient-glow orb-2"></div>
+
+        <div class="auth-card" style="max-width: 540px;">
+            <div class="auth-header">
+                <div class="auth-icon-badge">✨</div>
+                <h2 class="auth-title">Create Account</h2>
+                <p class="auth-subtitle">Join LibManager to borrow books, reserve copies & read e-books</p>
+            </div>
+
+            <!-- Flash Messages -->
+            {% with messages = get_flashed_messages(with_categories=true) %}
+                {% if messages %}
+                    <div class="flash-messages">
+                        {% for category, message in messages %}
+                            <div class="alert alert-{{ category }}">
+                                <span>{{ message }}</span>
+                            </div>
+                        {% endfor %}
+                    </div>
+                {% endif %}
+            {% endwith %}
+
+            <!-- Registration Form -->
+            <form action="{{ url_for('register_page') }}" method="POST" id="register-form" onsubmit="return validateRegisterForm()">
+                
+                <div class="form-group">
+                    <label for="full_name">Full Legal Name *</label>
+                    <input type="text" id="full_name" name="full_name" class="form-control" placeholder="e.g. Eleanor Vance" value="{{ prefill_data.full_name if prefill_data else '' }}" required autofocus>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem;">
+                    <div class="form-group">
+                        <label for="username">Username *</label>
+                        <input type="text" id="username" name="username" class="form-control" placeholder="unique_handle" value="{{ prefill_data.username if prefill_data else '' }}" required pattern="[A-Za-z0-9_]{3,20}" title="3-20 characters: letters, numbers, underscores">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="role">Account Type *</label>
+                        <select id="role" name="role" class="form-control" required>
+                            <option value="Student" selected>🎓 Student</option>
+                            <option value="Faculty">👨‍🏫 Faculty / Teacher</option>
+                            <option value="Librarian">📖 Librarian</option>
+                            <option value="Admin">👑 Administrator</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="email">Institutional or Personal Email *</label>
+                    <input type="email" id="email" name="email" class="form-control" placeholder="patron@institution.edu" value="{{ prefill_data.email if prefill_data else '' }}" required>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem;">
+                    <div class="form-group">
+                        <label for="password">Create Password *</label>
+                        <input type="password" id="password" name="password" class="form-control" placeholder="Min 6 characters" minlength="6" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="confirm_password">Confirm Password *</label>
+                        <input type="password" id="confirm_password" name="confirm_password" class="form-control" placeholder="Repeat password" minlength="6" required>
+                    </div>
+                </div>
+
+                <div id="password-match-error" style="color: var(--danger); font-size: 0.85rem; margin-bottom: 1.25rem; display: none; font-weight: 700; background: var(--danger-bg); padding: 0.6rem 0.9rem; border-radius: var(--radius-sm); border: 1px solid var(--danger-border);">
+                    ⚠️ Passwords do not match. Please re-enter them.
+                </div>
+
+                <button type="submit" class="btn btn-primary btn-block" style="padding: 0.88rem; font-size: 1.02rem; font-weight: 800;">
+                    🎉 Complete Registration
+                </button>
+            </form>
+
+            <div class="auth-footer">
+                <p>Already have an account? <a href="{{ url_for('login_page') }}">Sign in here</a></p>
+                <p style="margin-top: 0.6rem; color: var(--text-muted); font-size: 0.82rem;">🔒 Account registration grants access to library catalog & e-books</p>
+            </div>
+        </div>
+    </div>
+
+    <!-- Footer -->
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Pro &bull; Enterprise Library Management Portal</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+
+        function updateThemeUI() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const icon = document.getElementById('theme-icon');
+            const label = document.getElementById('theme-label');
+            if (icon && label) {
+                icon.textContent = currentTheme === 'dark' ? '☀️' : '🌙';
+                label.textContent = currentTheme === 'dark' ? 'Light' : 'Dark';
+            }
+        }
+
+        function toggleTheme() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            updateThemeUI();
+        }
+
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+
+        function validateRegisterForm() {
+            const pwd = document.getElementById('password').value;
+            const confirmPwd = document.getElementById('confirm_password').value;
+            const errorDiv = document.getElementById('password-match-error');
+
+            if (pwd !== confirmPwd) {
+                errorDiv.style.display = 'block';
+                return false;
+            }
+            errorDiv.style.display = 'none';
+            return true;
+        }
+    </script>
+</body>
+</html>
