@@ -1,0 +1,70 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>📖 Online E-Book Reader - {{ book.title }}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+    <style>
+        body, html {
+            height: 100%;
+            margin: 0;
+            overflow: hidden;
+            background: #0f172a;
+            color: #f8fafc;
+        }
+        .reader-header {
+            background: rgba(15, 23, 42, 0.95);
+            backdrop-filter: blur(12px);
+            padding: 0.8rem 1.5rem;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            border-bottom: 1px solid rgba(255,255,255,0.1);
+        }
+        .reader-title {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+        .reader-title h2 {
+            margin: 0;
+            font-size: 1.2rem;
+            color: #ffffff;
+        }
+        .reader-title span {
+            font-size: 0.88rem;
+            color: #94a3b8;
+        }
+        .reader-frame-container {
+            height: calc(100vh - 65px);
+            width: 100%;
+        }
+        iframe {
+            width: 100%;
+            height: 100%;
+            border: none;
+        }
+    </style>
+</head>
+<body>
+
+    <div class="reader-header">
+        <div class="reader-title">
+            <a href="/home" class="btn btn-secondary btn-sm" style="background: rgba(255,255,255,0.1); color: #fff; border: none;">⬅️ Back to Library</a>
+            <div>
+                <h2>📖 {{ book.title }}</h2>
+                <span>by {{ book.author }} &bull; E-Book Digital Edition</span>
+            </div>
+        </div>
+        <div>
+            <a href="{{ book.pdf_url }}" download class="btn btn-primary btn-sm">⬇️ Download PDF</a>
+        </div>
+    </div>
+
+    <div class="reader-frame-container">
+        <iframe src="{{ book.pdf_url }}" title="E-Book Reader Frame"></iframe>
+    </div>
+
+</body>
+</html>
