@@ -1,0 +1,70 @@
+<!-- Reusable Sticky Navigation Bar -->
+<nav class="navbar">
+    <div class="nav-container">
+        <a href="{% if current_user %}/home{% else %}/login{% endif %}" class="brand" title="LibManager Pro">
+            <span class="brand-badge">📚</span>
+            <span class="brand-text">LibManager<span class="brand-pro-pill">PRO</span></span>
+        </a>
+        <div class="nav-links">
+            {% if current_user %}
+            <!-- Options ONLY visible AFTER login -->
+            <a href="/home" class="nav-item {% if active_page == 'home' %}active{% endif %}">
+                <span>🏠</span><span>Home</span>
+            </a>
+            <a href="/books" class="nav-item {% if active_page == 'books' %}active{% endif %}">
+                <span>📚</span><span>Catalog</span>
+            </a>
+            <a href="/members" class="nav-item {% if active_page == 'members' %}active{% endif %}">
+                <span>👥</span><span>Members</span>
+            </a>
+            <a href="/borrow" class="nav-item {% if active_page == 'borrow' %}active{% endif %}">
+                <span>🔄</span><span>Circulation</span>
+            </a>
+            <a href="/reservations" class="nav-item {% if active_page == 'reservations' %}active{% endif %}">
+                <span>📌</span><span>Reservations</span>
+            </a>
+            <a href="/analytics" class="nav-item {% if active_page == 'analytics' %}active{% endif %}">
+                <span>📊</span><span>Analytics</span>
+            </a>
+            <a href="/help" class="nav-item {% if active_page == 'help' %}active{% endif %}">
+                <span>❓</span><span>Help</span>
+            </a>
+            <a href="/about" class="nav-item {% if active_page == 'about' %}active{% endif %}">
+                <span>ℹ️</span><span>About</span>
+            </a>
+
+            <div class="nav-auth-section">
+                <a href="/profile" class="user-pill {% if active_page == 'profile' %}active{% endif %}"
+                    title="Profile: {{ current_user.username }}">
+                    <div class="user-avatar-wrapper">
+                        <span class="user-avatar-badge">{{ (current_user.full_name or current_user.username)[0]|upper }}</span>
+                        <span class="user-status-dot" title="Active"></span>
+                    </div>
+                    <span class="nav-user-name">{{ current_user.username }}</span>
+                    <span class="role-badge role-{{ current_user.role|lower }}">{{ current_user.role }}</span>
+                </a>
+                <a href="/logout" class="nav-btn nav-btn-outline" title="Log out of system">
+                    <span>🚪</span><span>Logout</span>
+                </a>
+            </div>
+            {% else %}
+            <!-- Options visible BEFORE login -->
+            <div class="nav-auth-section" style="border-left: none; margin-left: 0; padding-left: 0;">
+                <a href="/login" class="nav-btn nav-btn-outline {% if active_page == 'login' %}active{% endif %}">
+                    <span>🔑</span><span>Sign In</span>
+                </a>
+                <a href="/register"
+                    class="nav-btn nav-btn-primary {% if active_page == 'register' %}active{% endif %}">
+                    <span>✨</span><span>Get Started</span>
+                </a>
+            </div>
+            {% endif %}
+
+            <button type="button" id="theme-toggle" class="theme-btn" onclick="toggleTheme()"
+                title="Toggle Dark / Light Theme" aria-label="Toggle Theme">
+                <span id="theme-icon">🌙</span>
+                <span id="theme-label">Dark</span>
+            </button>
+        </div>
+    </div>
+</nav>
