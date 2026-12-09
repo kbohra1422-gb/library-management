@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ cat.name }} &bull; LibManager Digital Library</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% set active_page = 'categories' %}
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <!-- Category Banner -->
+        <div class="category-banner" style="background: {{ cat.gradient }};">
+            <div style="display: flex; justify-content: space-between; align-items: flex-start; flex-wrap: wrap; gap: 1rem;">
+                <div>
+                    <div style="font-size: 0.85rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.08em; opacity: 0.9; margin-bottom: 0.4rem;">
+                        {{ cat.icon }} Genre Collection
+                    </div>
+                    <h1>{{ cat.name }}</h1>
+                    <p>{{ cat.description }}</p>
+                </div>
+                <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                    <div style="background: rgba(255,255,255,0.2); backdrop-filter: blur(8px); padding: 0.75rem 1.25rem; border-radius: var(--radius-md); text-align: center;">
+                        <div style="font-size: 1.5rem; font-weight: 800;">{{ total_in_cat }}</div>
+                        <div style="font-size: 0.78rem; opacity: 0.9;">Total Books</div>
+                    </div>
+                    <div style="background: rgba(255,255,255,0.2); backdrop-filter: blur(8px); padding: 0.75rem 1.25rem; border-radius: var(--radius-md); text-align: center;">
+                        <div style="font-size: 1.5rem; font-weight: 800;">{{ avail_in_cat }}</div>
+                        <div style="font-size: 0.78rem; opacity: 0.9;">Available Now</div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Quick Switch Other Categories -->
+            <div style="display: flex; gap: 0.45rem; flex-wrap: wrap; margin-top: 1.35rem;">
+                {% for other in all_categories %}
+                    <a href="{{ url_for('category_page', slug=other.slug) }}"
+                       style="padding: 5px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 700; text-decoration: none;
+                              background: {{ 'rgba(255,255,255,0.95)' if other.slug == cat.slug else 'rgba(255,255,255,0.18)' }};
+                              color: {{ '#0f172a' if other.slug == cat.slug else '#ffffff' }};">
+                        {{ other.icon }} {{ other.name }}
+                    </a>
+                {% endfor %}
+            </div>
+        </div>
+
+        <!-- Search & Filter Bar -->
+        <div class="card" style="margin-bottom: 1.75rem; padding: 1.15rem 1.25rem;">
+            <form method="GET" action="{{ url_for('category_page', slug=cat.slug) }}" style="display: flex; gap: 0.65rem; flex-wrap: wrap; align-items: center;">
+                <input type="text" name="q" value="{{ search_query }}" placeholder="🔍 Search title, author, ISBN, or topic..." class="form-control" style="flex: 1; min-width: 220px;">
+
+                {% if subcategories %}
+                <select name="subcategory" class="form-control" style="width: auto;">
+                    <option value="">All Subcategories</option>
+                    {% for sc in subcategories %}
+                        <option value="{{ sc }}" {% if selected_subcategory == sc %}selected{% endif %}>{{ sc }}</option>
+                    {% endfor %}
+                </select>
+                {% endif %}
+
+                <select name="author" class="form-control" style="width: auto;">
+                    <option value="">All Authors</option>
+                    {% for a in authors %}
+                        <option value="{{ a }}" {% if selected_author == a %}selected{% endif %}>{{ a }}</option>
+                    {% endfor %}
+                </select>
+
+                <select name="status" class="form-control" style="width: auto;">
+                    <option value="">All Statuses</option>
+                    <option value="Available" {% if selected_status == 'Available' %}selected{% endif %}>Available</option>
+                    <option value="Borrowed" {% if selected_status == 'Borrowed' %}selected{% endif %}>Borrowed</option>
+                </select>
+
+                <select name="year" class="form-control" style="width: auto;">
+                    <option value="">All Years</option>
+                    {% for y in years %}
+                        <option value="{{ y }}" {% if selected_year == y|string %}selected{% endif %}>{{ y }}</option>
+                    {% endfor %}
+                </select>
+
+                <select name="sort" class="form-control" style="width: auto;">
+                    <option value="popular" {% if selected_sort == 'popular' %}selected{% endif %}>Sort: Popular</option>
+                    <option value="newest" {% if selected_sort == 'newest' %}selected{% endif %}>Sort: Newest</option>
+                    <option value="title_asc" {% if selected_sort == 'title_asc' %}selected{% endif %}>Sort: Title (A-Z)</option>
+                    <option value="year_desc" {% if selected_sort == 'year_desc' %}selected{% endif %}>Sort: Year (Newest)</option>
+                </select>
+
+                <button type="submit" class="btn btn-primary">Filter</button>
+                {% if search_query or selected_subcategory or selected_author or selected_status or selected_year %}
+                    <a href="{{ url_for('category_page', slug=cat.slug) }}" class="btn btn-secondary">Reset</a>
+                {% endif %}
+            </form>
+        </div>
+
+        {% if books %}
+            <div class="books-cards-grid">
+                {% for book in books %}
+                    {% set show_admin_controls = True %}
+                    {% include '_book_card.html' %}
+                {% endfor %}
+            </div>
+        {% else %}
+            <div class="card empty-state">
+                <div class="empty-icon">📚</div>
+                <p>No books found in <strong>{{ cat.name }}</strong> matching your filters.</p>
+                <a href="{{ url_for('category_page', slug=cat.slug) }}" class="btn btn-primary" style="margin-top: 1rem;">Show All in {{ cat.name }}</a>
+            </div>
+        {% endif %}
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Digital Library &bull; {{ cat.name }}</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const icon = document.getElementById('theme-icon');
+            const label = document.getElementById('theme-label');
+            if (icon && label) {
+                icon.textContent = currentTheme === 'dark' ? '☀️' : '🌙';
+                label.textContent = currentTheme === 'dark' ? 'Light' : 'Dark';
+            }
+        }
+        function toggleTheme() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            updateThemeUI();
+        }
+        async function toggleFavoriteAjax(e, form) {
+            e.preventDefault();
+            try {
+                const res = await fetch(form.action, {
+                    method: 'POST',
+                    body: new FormData(form),
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+                });
+                const data = await res.json();
+                if (data.success) {
+                    const btn = form.querySelector('button');
+                    btn.classList.toggle('is-favorited', data.favorited);
+                    btn.textContent = data.favorited ? '❤️' : '🤍';
+                    btn.title = data.favorited ? 'Remove from Favorites' : 'Add to Favorites';
+                }
+            } catch (err) {
+                form.submit();
+            }
+            return false;
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>

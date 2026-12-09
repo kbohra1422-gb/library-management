@@ -1,0 +1,95 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>My Favorites &bull; LibManager Digital Library</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% set active_page = 'favorites' %}
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="hero-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 class="hero-title">❤️ My Favorite Books ({{ books|length }})</h1>
+                <p class="hero-subtitle">Your saved reading wishlist and quick-borrow library collection.</p>
+            </div>
+            <a href="/books" class="btn btn-primary">📚 Explore Catalog</a>
+        </div>
+
+        <div class="card" style="margin-bottom: 1.75rem; padding: 1.1rem 1.25rem;">
+            <form method="GET" action="/favorites" style="display: flex; gap: 0.65rem; flex-wrap: wrap;">
+                <input type="text" name="q" value="{{ search_query }}" placeholder="🔍 Search favorites by title, author, ISBN..." class="form-control" style="flex: 1; min-width: 220px;">
+                <select name="category" class="form-control" style="width: auto;">
+                    <option value="">All Categories</option>
+                    {% for cat in categories %}
+                        <option value="{{ cat }}" {% if selected_category == cat %}selected{% endif %}>{{ cat }}</option>
+                    {% endfor %}
+                </select>
+                <button type="submit" class="btn btn-primary">Filter</button>
+                {% if search_query or selected_category %}
+                    <a href="/favorites" class="btn btn-secondary">Reset</a>
+                {% endif %}
+            </form>
+        </div>
+
+        {% if books %}
+            <div class="books-cards-grid">
+                {% for book in books %}
+                    {% set show_admin_controls = False %}
+                    {% include '_book_card.html' %}
+                {% endfor %}
+            </div>
+        {% else %}
+            <div class="card empty-state">
+                <div class="empty-icon">🤍</div>
+                <p>No favorite books saved yet. Click the heart button on any book to add it to your reading list!</p>
+                <a href="/home" class="btn btn-primary" style="margin-top: 1rem;">Browse Curated Shelves</a>
+            </div>
+        {% endif %}
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Digital Library &bull; Personal Favorites</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const icon = document.getElementById('theme-icon');
+            const label = document.getElementById('theme-label');
+            if (icon && label) {
+                icon.textContent = currentTheme === 'dark' ? '☀️' : '🌙';
+                label.textContent = currentTheme === 'dark' ? 'Light' : 'Dark';
+            }
+        }
+        function toggleTheme() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            updateThemeUI();
+        }
+        function toggleFavoriteAjax(e, form) {
+            return true; // Full reload removes card cleanly on Favorites page
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>

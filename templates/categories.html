@@ -1,0 +1,81 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Browse Categories &bull; LibManager Digital Library</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% set active_page = 'categories' %}
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="hero-header">
+            <h1 class="hero-title">🗂️ Explore Library Genres & Categories</h1>
+            <p class="hero-subtitle">Browse curated collections across 8 specialized reading shelves with instant filtering and availability tracking.</p>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 1.5rem; margin-bottom: 3rem;">
+            {% for cat in categories %}
+            <a href="{{ url_for('category_page', slug=cat.slug) }}" class="card" style="text-decoration: none; color: inherit; display: flex; flex-direction: column; overflow: hidden; padding: 0;">
+                <div style="background: {{ cat.gradient }}; padding: 1.5rem; color: #fff;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.75rem;">
+                        <span style="font-size: 2rem;">{{ cat.icon }}</span>
+                        <span style="background: rgba(255,255,255,0.22); padding: 4px 12px; border-radius: 999px; font-size: 0.8rem; font-weight: 700;">
+                            {{ cat.count }} Books
+                        </span>
+                    </div>
+                    <h3 style="color: #fff; font-size: 1.25rem; margin: 0;">{{ cat.name }}</h3>
+                </div>
+                <div style="padding: 1.25rem; display: flex; flex-direction: column; flex: 1;">
+                    <p style="font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 1rem; flex: 1;">{{ cat.description }}</p>
+                    <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.84rem; font-weight: 700; color: var(--primary); border-top: 1px solid var(--border); padding-top: 0.85rem;">
+                        <span>✅ {{ cat.available }} Available</span>
+                        <span>Explore Shelf ➔</span>
+                    </div>
+                </div>
+            </a>
+            {% endfor %}
+        </div>
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Digital Library &bull; Curated Genre Collections</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const icon = document.getElementById('theme-icon');
+            const label = document.getElementById('theme-label');
+            if (icon && label) {
+                icon.textContent = currentTheme === 'dark' ? '☀️' : '🌙';
+                label.textContent = currentTheme === 'dark' ? 'Light' : 'Dark';
+            }
+        }
+        function toggleTheme() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            updateThemeUI();
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>

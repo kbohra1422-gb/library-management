@@ -14,18 +14,31 @@
             <a href="/books" class="nav-item {% if active_page == 'books' %}active{% endif %}">
                 <span>📚</span><span>Catalog</span>
             </a>
+            <a href="/categories" class="nav-item {% if active_page == 'categories' %}active{% endif %}">
+                <span>🗂️</span><span>Categories</span>
+            </a>
+            <a href="/favorites" class="nav-item {% if active_page == 'favorites' %}active{% endif %}">
+                <span>❤️</span><span>Favorites</span>
+            </a>
+            {% if current_user.is_staff %}
             <a href="/members" class="nav-item {% if active_page == 'members' %}active{% endif %}">
                 <span>👥</span><span>Members</span>
             </a>
             <a href="/borrow" class="nav-item {% if active_page == 'borrow' %}active{% endif %}">
                 <span>🔄</span><span>Circulation</span>
             </a>
+            {% endif %}
             <a href="/reservations" class="nav-item {% if active_page == 'reservations' %}active{% endif %}">
                 <span>📌</span><span>Reservations</span>
             </a>
+            {% if current_user.is_staff %}
             <a href="/analytics" class="nav-item {% if active_page == 'analytics' %}active{% endif %}">
                 <span>📊</span><span>Analytics</span>
             </a>
+            <a href="/audit-logs" class="nav-item {% if active_page == 'audit_logs' %}active{% endif %}">
+                <span>🛡️</span><span>Logs</span>
+            </a>
+            {% endif %}
             <a href="/help" class="nav-item {% if active_page == 'help' %}active{% endif %}">
                 <span>❓</span><span>Help</span>
             </a>

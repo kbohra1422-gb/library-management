@@ -1,0 +1,160 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{{ book.title }} &bull; LibManager Digital Library</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% set active_page = 'books' %}
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="card" style="margin-bottom: 2rem;">
+            <div style="display: grid; grid-template-columns: minmax(200px, 260px) 1fr; gap: 2rem; align-items: start;">
+                <div style="aspect-ratio: 2 / 3; border-radius: var(--radius-lg); overflow: hidden; box-shadow: var(--shadow-lg); background: var(--surface-secondary);">
+                    <img src="{{ book.cover_url or url_for('static', filename='images/cover-fallback.svg') }}"
+                         alt="{{ book.title }}"
+                         style="width:100%; height:100%; object-fit:cover; display:block;"
+                         onerror="this.onerror=null;this.src='{{ url_for('static', filename='images/cover-fallback.svg') }}';">
+                </div>
+
+                <div>
+                    <div style="display: flex; gap: 0.5rem; flex-wrap: wrap; align-items: center; margin-bottom: 0.75rem;">
+                        {% if category_meta %}
+                            <a href="{{ url_for('category_page', slug=category_meta.slug) }}" class="badge badge-category" style="text-decoration:none;">
+                                {{ category_meta.icon }} {{ book.category }}
+                            </a>
+                        {% else %}
+                            <span class="badge badge-category">{{ book.category }}</span>
+                        {% endif %}
+                        {% if book.subcategory %}
+                            <span class="badge" style="background: var(--surface-secondary); color: var(--text-secondary);">{{ book.subcategory }}</span>
+                        {% endif %}
+                        <span class="status-badge {% if book.status == 'Available' %}status-available{% else %}status-borrowed{% endif %}">
+                            {{ book.status }} ({{ book.available_copies if book.available_copies is not none else 1 }}/{{ book.total_copies or 1 }} copies)
+                        </span>
+                    </div>
+
+                    <h1 style="font-size: 2rem; margin-bottom: 0.35rem;">{{ book.title }}</h1>
+                    <p style="font-size: 1.08rem; color: var(--text-secondary); font-weight: 600; margin-bottom: 1rem;">
+                        By {{ book.author }}
+                        {% if book.publication_year %} &bull; Published {{ book.publication_year }}{% endif %}
+                        {% if book.isbn %} &bull; ISBN: <code>{{ book.isbn }}</code>{% endif %}
+                    </p>
+
+                    {% if avg_rating %}
+                    <div style="margin-bottom: 1rem; font-weight: 700; color: var(--warning);">
+                        ⭐ {{ avg_rating }} / 5.0 <span style="color: var(--text-muted); font-weight: 500;">({{ review_count }} reviews)</span>
+                    </div>
+                    {% endif %}
+
+                    <p style="color: var(--text-secondary); line-height: 1.75; margin-bottom: 1.5rem; font-size: 0.98rem;">
+                        {{ book.description or 'No synopsis recorded for this edition yet.' }}
+                    </p>
+
+                    <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
+                        {% if book.status == 'Available' and (book.available_copies is none or book.available_copies > 0) %}
+                            <form action="{{ url_for('self_borrow_book', book_id=book.id) }}" method="POST">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" class="btn btn-primary">📖 Borrow Book (14 Days)</button>
+                            </form>
+                        {% else %}
+                            <a href="/reservations" class="btn btn-warning">📌 Reserve Hold</a>
+                        {% endif %}
+
+                        <form action="{{ url_for('toggle_favorite', book_id=book.id) }}" method="POST">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            {% set is_fav = book.id in favorite_ids %}
+                            <button type="submit" class="btn btn-secondary">
+                                {{ '❤️ Favorited' if is_fav else '🤍 Add to Favorites' }}
+                            </button>
+                        </form>
+
+                        {% if book.pdf_url %}
+                            <a href="{{ url_for('e_book_reader', book_id=book.id) }}" class="btn btn-secondary">📄 Read E-Book</a>
+                        {% endif %}
+                        <a href="{{ url_for('book_reviews', book_id=book.id) }}" class="btn btn-secondary">⭐ Reviews ({{ review_count }})</a>
+                        {% if current_user.is_staff %}
+                            <a href="/edit/{{ book.id }}" class="btn btn-secondary">✏️ Edit</a>
+                        {% endif %}
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        {% if related_books %}
+            <div class="section-header">
+                <div>
+                    <h2 class="section-title">📚 More in {{ book.category }}</h2>
+                    <p class="section-subtitle">Discover similar titles from this collection.</p>
+                </div>
+            </div>
+            <div class="books-cards-grid">
+                {% for book in related_books %}
+                    {% set show_admin_controls = False %}
+                    {% include '_book_card.html' %}
+                {% endfor %}
+            </div>
+        {% endif %}
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Digital Library</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const icon = document.getElementById('theme-icon');
+            const label = document.getElementById('theme-label');
+            if (icon && label) {
+                icon.textContent = currentTheme === 'dark' ? '☀️' : '🌙';
+                label.textContent = currentTheme === 'dark' ? 'Light' : 'Dark';
+            }
+        }
+        function toggleTheme() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            updateThemeUI();
+        }
+        async function toggleFavoriteAjax(e, form) {
+            e.preventDefault();
+            try {
+                const res = await fetch(form.action, {
+                    method: 'POST',
+                    body: new FormData(form),
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+                });
+                const data = await res.json();
+                if (data.success) {
+                    const btn = form.querySelector('button');
+                    btn.classList.toggle('is-favorited', data.favorited);
+                    btn.textContent = data.favorited ? '❤️' : '🤍';
+                }
+            } catch (err) {
+                form.submit();
+            }
+            return false;
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>

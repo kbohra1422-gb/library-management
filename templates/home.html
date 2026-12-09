@@ -51,11 +51,11 @@
             </div>
 
             <!-- Quick Category Tags -->
-            {% if categories %}
+            {% if category_meta %}
             <div class="hero-quick-tags">
-                <span>Popular Categories:</span>
-                {% for cat in categories[:6] %}
-                    <a href="/books?category={{ cat }}" class="hero-tag">{{ cat }}</a>
+                <span>Explore Genres:</span>
+                {% for cat in category_meta %}
+                    <a href="{{ url_for('category_page', slug=cat.slug) }}" class="hero-tag">{{ cat.icon }} {{ cat.name }}</a>
                 {% endfor %}
             </div>
             {% endif %}
@@ -115,13 +115,44 @@
                 </div>
             </div>
 
+            {% if current_user.is_staff and (stats.overdue > 0 or stats.ready_holds > 0) %}
+                <div style="margin-top: 1rem; padding: 0.85rem 1rem; border-radius: var(--radius-sm); background: var(--warning-bg); border: 1px solid var(--warning-border); display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+                    <span style="font-size: 0.9rem; font-weight: 600;">
+                        🔔 Alerts:
+                        {% if stats.overdue > 0 %}<strong>{{ stats.overdue }}</strong> overdue loan(s){% endif %}
+                        {% if stats.overdue > 0 and stats.ready_holds > 0 %} &bull; {% endif %}
+                        {% if stats.ready_holds > 0 %}<strong>{{ stats.ready_holds }}</strong> reservation(s) ready for pickup{% endif %}
+                    </span>
+                    <div style="display: flex; gap: 0.5rem;">
+                        {% if stats.overdue > 0 %}<a href="/borrow" class="btn btn-sm btn-warning">Review Overdue</a>{% endif %}
+                        {% if stats.ready_holds > 0 %}<a href="/reservations" class="btn btn-sm btn-primary">View Holds</a>{% endif %}
+                    </div>
+                </div>
+            {% endif %}
+
+            {% if user_ready_holds %}
+                <div style="margin-top: 1rem; padding: 0.85rem 1rem; border-radius: var(--radius-sm); background: var(--success-bg); border: 1px solid var(--success-border);">
+                    <strong style="color: var(--success);">✨ Good News! Your reserved book(s) are ready for pickup:</strong>
+                    <ul style="padding-left: 1.25rem; margin-top: 0.35rem; font-size: 0.88rem;">
+                        {% for rh in user_ready_holds %}
+                            <li><strong>{{ rh.book_title }}</strong> — Please visit the circulation desk to collect it.</li>
+                        {% endfor %}
+                    </ul>
+                </div>
+            {% endif %}
+
             {% if user_borrows %}
                 <div style="margin-top: 1rem; padding-top: 1rem; border-top: 1px dashed var(--border);">
-                    <h4 style="font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--warning);">⚠️ Your Active Borrowed Books:</h4>
+                    <h4 style="font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--warning);">
+                        ⚠️ Your Active Borrowed Books{% if user_overdue_count > 0 %} ({{ user_overdue_count }} Overdue!){% endif %}:
+                    </h4>
                     <ul style="padding-left: 1.25rem; font-size: 0.88rem; color: var(--text-secondary);">
                         {% for ub in user_borrows %}
                             <li>
                                 <strong>{{ ub.book_title }}</strong> (Due on: {{ ub.due_date }})
+                                {% if ub.due_date < today_date %}
+                                    <span style="background: #ef4444; color: #fff; padding: 1px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; margin-left: 4px;">OVERDUE</span>
+                                {% endif %}
                             </li>
                         {% endfor %}
                     </ul>
@@ -191,6 +222,7 @@
                 </div>
             </a>
 
+            {% if current_user.is_staff %}
             <a href="/borrow" class="action-tile">
                 <div class="action-tile-icon icon-green">🔄</div>
                 <div class="action-tile-info">
@@ -206,6 +238,23 @@
                     <p>Students, faculty & staff records</p>
                 </div>
             </a>
+            {% else %}
+            <a href="/profile" class="action-tile">
+                <div class="action-tile-icon icon-green">👤</div>
+                <div class="action-tile-info">
+                    <h4>My Loans & Profile</h4>
+                    <p>View due dates, renew books & settings</p>
+                </div>
+            </a>
+
+            <a href="/books?status=Available" class="action-tile">
+                <div class="action-tile-icon icon-blue">📖</div>
+                <div class="action-tile-info">
+                    <h4>Available Titles</h4>
+                    <p>Browse ready-to-borrow & e-books</p>
+                </div>
+            </a>
+            {% endif %}
 
             <a href="/reservations" class="action-tile">
                 <div class="action-tile-icon icon-orange">📌</div>
@@ -216,61 +265,99 @@
             </a>
         </div>
 
-        <!-- Featured & Recently Added Books Section -->
-        <div class="section-header" id="featured-books">
+        <!-- Browse by Category Quick Grid -->
+        <div class="section-header">
             <div>
-                <h2 class="section-title">✨ Featured & Recent Books</h2>
-                <p class="section-subtitle">Explore latest arrivals in our collection with digital reading support.</p>
+                <h2 class="section-title">🗂️ Browse by Category</h2>
+                <p class="section-subtitle">Jump straight into dedicated genre shelves.</p>
             </div>
-            <a href="/books" class="btn btn-secondary btn-sm">View All {{ stats.total }} Books ➔</a>
+            <a href="/categories" class="btn btn-secondary btn-sm">View All Categories ➔</a>
         </div>
-
-        <div class="books-cards-grid">
-            {% for book in recent_books %}
-            <div class="book-card">
-                <div class="book-card-cover">
-                    {% if book.cover_url %}
-                        <img src="{{ book.cover_url }}" alt="{{ book.title }}" loading="lazy" onerror="this.style.display='none'; this.nextElementSibling.style.display='flex';">
-                        <div class="book-cover-placeholder-lg" style="display: none;">📖</div>
-                    {% else %}
-                        <div class="book-cover-placeholder-lg">📖</div>
-                    {% endif %}
-
-                    <div class="book-card-badges">
-                        <span class="status-badge {% if book.status == 'Available' %}status-available{% else %}status-borrowed{% endif %}">
-                            {{ book.status }}
-                        </span>
-                        {% if book.pdf_url %}
-                            <span class="badge" style="background: rgba(99, 102, 241, 0.9); color: #fff; font-size: 0.7rem;">
-                                📄 E-Book
-                            </span>
-                        {% endif %}
-                    </div>
+        <div class="category-nav-strip">
+            {% for shelf in category_shelves %}
+            <a href="{{ url_for('category_page', slug=shelf.slug) }}" class="category-tile">
+                <div class="category-tile-icon" style="background: {{ shelf.gradient }};">{{ shelf.icon }}</div>
+                <div>
+                    <h4 style="font-size: 0.96rem; margin-bottom: 2px;">{{ shelf.name }}</h4>
+                    <span style="font-size: 0.8rem; color: var(--text-muted); font-weight: 600;">{{ shelf.count }} Books</span>
                 </div>
-
-                <div class="book-card-body">
-                    <span class="book-card-category">{{ book.category }}</span>
-                    <h4 class="book-card-title" title="{{ book.title }}">{{ book.title }}</h4>
-                    <p class="book-card-author">By {{ book.author }}</p>
-
-                    <div class="book-card-actions">
-                        {% if book.pdf_url %}
-                            <a href="{{ url_for('e_book_reader', book_id=book.id) }}" class="btn btn-primary btn-sm btn-block" style="text-align: center;">
-                                📖 Read Online
-                            </a>
-                        {% else %}
-                            <a href="/borrow" class="btn btn-secondary btn-sm btn-block" style="text-align: center;">
-                                🔄 Borrow
-                            </a>
-                        {% endif %}
-                        <a href="{{ url_for('book_reviews', book_id=book.id) }}" class="btn btn-secondary btn-sm" title="View reviews & ratings">
-                            ⭐
-                        </a>
-                    </div>
-                </div>
-            </div>
+            </a>
             {% endfor %}
         </div>
+
+        <!-- 1. Featured Books -->
+        <div class="section-header" id="featured-books">
+            <div>
+                <h2 class="section-title">✨ Featured Books</h2>
+                <p class="section-subtitle">Handpicked editor's selections and must-read classics.</p>
+            </div>
+            <a href="/books?sort=featured" class="btn btn-secondary btn-sm">View All ➔</a>
+        </div>
+        <div class="books-shelf-grid">
+            {% for book in featured_books %}
+                {% set show_admin_controls = False %}
+                {% include '_book_card.html' %}
+            {% endfor %}
+        </div>
+
+        <!-- 2. Recently Added Books -->
+        <div class="section-header" id="recent-books">
+            <div>
+                <h2 class="section-title">🆕 Recently Added Books</h2>
+                <p class="section-subtitle">Latest additions to our digital library collection.</p>
+            </div>
+            <a href="/books?sort=newest" class="btn btn-secondary btn-sm">View All ➔</a>
+        </div>
+        <div class="books-shelf-grid">
+            {% for book in recent_books %}
+                {% set show_admin_controls = False %}
+                {% include '_book_card.html' %}
+            {% endfor %}
+        </div>
+
+        <!-- 3. Popular Books -->
+        <div class="section-header" id="popular-books">
+            <div>
+                <h2 class="section-title">🔥 Popular Books</h2>
+                <p class="section-subtitle">Most loved and frequently borrowed titles by readers.</p>
+            </div>
+            <a href="/books?sort=popular" class="btn btn-secondary btn-sm">View All ➔</a>
+        </div>
+        <div class="books-shelf-grid">
+            {% for book in popular_books %}
+                {% set show_admin_controls = False %}
+                {% include '_book_card.html' %}
+            {% endfor %}
+        </div>
+
+        <!-- 4-11. Genre Category Shelves (Romance, Science & Tech, Psychology, Economics, Fiction, Horror, Motivation, Biography) -->
+        {% set ordered_slugs = [
+            'romance-love',
+            'science-technology',
+            'psychology-human-behaviour',
+            'economics-finance',
+            'fiction-fantasy',
+            'horror-thriller-mystery',
+            'motivation-self-development',
+            'biography-autobiography'
+        ] %}
+        {% for target_slug in ordered_slugs %}
+            {% for shelf in category_shelves if shelf.slug == target_slug and shelf.books %}
+            <div class="section-header" id="cat-{{ shelf.slug }}">
+                <div>
+                    <h2 class="section-title">{{ shelf.icon }} {{ shelf.name }}</h2>
+                    <p class="section-subtitle">{{ shelf.description }}</p>
+                </div>
+                <a href="{{ url_for('category_page', slug=shelf.slug) }}" class="btn btn-secondary btn-sm">View All ({{ shelf.count }}) ➔</a>
+            </div>
+            <div class="books-shelf-grid">
+                {% for book in shelf.books %}
+                    {% set show_admin_controls = False %}
+                    {% include '_book_card.html' %}
+                {% endfor %}
+            </div>
+            {% endfor %}
+        {% endfor %}
 
         <!-- Core Features Highlight Grid -->
         <div class="section-header" style="margin-top: 1.5rem;">
@@ -374,7 +461,7 @@
 
     <script>
         (function() {
-            const savedTheme = localStorage.getItem('theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+            const savedTheme = localStorage.getItem('theme') || 'light';
             document.documentElement.setAttribute('data-theme', savedTheme);
         })();
 
@@ -394,6 +481,27 @@
             document.documentElement.setAttribute('data-theme', newTheme);
             localStorage.setItem('theme', newTheme);
             updateThemeUI();
+        }
+
+        async function toggleFavoriteAjax(e, form) {
+            e.preventDefault();
+            try {
+                const res = await fetch(form.action, {
+                    method: 'POST',
+                    body: new FormData(form),
+                    headers: { 'X-Requested-With': 'XMLHttpRequest', 'Accept': 'application/json' }
+                });
+                const data = await res.json();
+                if (data.success) {
+                    const btn = form.querySelector('button');
+                    btn.classList.toggle('is-favorited', data.favorited);
+                    btn.textContent = data.favorited ? '❤️' : '🤍';
+                    btn.title = data.favorited ? 'Remove from Favorites' : 'Add to Favorites';
+                }
+            } catch (err) {
+                form.submit();
+            }
+            return false;
         }
 
         document.addEventListener('DOMContentLoaded', updateThemeUI);

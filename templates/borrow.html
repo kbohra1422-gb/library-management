@@ -43,10 +43,24 @@
                 </div>
             </div>
             <div class="stat-card">
-                <div class="stat-icon icon-purple">💰</div>
+                <div class="stat-icon icon-amber">⚠️</div>
                 <div class="stat-info">
-                    <h4>Total Fines Collected</h4>
+                    <h4>Overdue Loans</h4>
+                    <div class="stat-value">{{ stats.overdue }}</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon icon-green">💰</div>
+                <div class="stat-info">
+                    <h4>Fines Collected</h4>
                     <div class="stat-value">₹{{ "%.2f"|format(stats.total_fines) }}</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon icon-purple">⏳</div>
+                <div class="stat-info">
+                    <h4>Unpaid Fines</h4>
+                    <div class="stat-value">₹{{ "%.2f"|format(stats.unpaid_fines) }}</div>
                 </div>
             </div>
         </div>
@@ -59,12 +73,13 @@
                 <h3>📤 Issue Book to Member</h3>
                 {% if available_books and members %}
                     <form action="/borrow/issue" method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <div class="form-group">
                             <label for="book_id">Select Book *</label>
                             <select id="book_id" name="book_id" required>
                                 <option value="">-- Choose Available Book --</option>
                                 {% for b in available_books %}
-                                    <option value="{{ b.id }}">{{ b.title }} (by {{ b.author }})</option>
+                                    <option value="{{ b.id }}">{{ b.title }} (by {{ b.author }}) [{{ b.available_copies }}/{{ b.total_copies }} avail]</option>
                                 {% endfor %}
                             </select>
                         </div>
@@ -147,6 +162,11 @@
                                         <td>
                                             {% if r.calculated_fine > 0 %}
                                                 <strong style="color: #e74c3c;">₹{{ "%.2f"|format(r.calculated_fine) }}</strong>
+                                                {% if r.status == 'Returned' %}
+                                                    <div style="font-size: 0.75em; margin-top: 2px;">
+                                                        <span class="badge {% if r.fine_status == 'Paid' or r.fine_status == 'Waived' %}badge-available{% else %}badge-borrowed{% endif %}">{{ r.fine_status }}</span>
+                                                    </div>
+                                                {% endif %}
                                             {% else %}
                                                 <span style="opacity: 0.6;">₹0.00</span>
                                             {% endif %}
@@ -155,8 +175,27 @@
                                             <div style="display: flex; gap: 4px; flex-wrap: wrap; align-items: center;">
                                                 {% if r.status == 'Issued' %}
                                                     <a href="/borrow/return/{{ r.id }}" class="btn-sm btn-edit-sm" onclick="return confirm('Confirm book return for {{ r.book_title }}?')">Return</a>
+                                                    {% if r.overdue_days == 0 and r.renew_count < max_renewals %}
+                                                    <form action="/borrow/renew/{{ r.id }}" method="POST" style="display:inline;">
+                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                        <button type="submit" class="btn-sm" style="background: rgba(16, 185, 129, 0.15); color: #10b981; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 0.85em; font-weight: 600;" title="Extend due date by 7 days">🔁 +7d</button>
+                                                    </form>
+                                                    {% endif %}
                                                 {% else %}
+                                                    {% if r.calculated_fine > 0 and r.fine_status == 'Unpaid' %}
+                                                    <form action="/borrow/fine/{{ r.id }}" method="POST" style="display:inline;">
+                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                        <input type="hidden" name="fine_action" value="pay">
+                                                        <button type="submit" class="btn-sm" style="background: rgba(16, 185, 129, 0.18); color: #059669; border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 0.8em; font-weight: 700;">💵 Paid</button>
+                                                    </form>
+                                                    <form action="/borrow/fine/{{ r.id }}" method="POST" style="display:inline;">
+                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                        <input type="hidden" name="fine_action" value="waive">
+                                                        <button type="submit" class="btn-sm" style="background: rgba(148, 163, 184, 0.2); color: var(--text-secondary); border: none; padding: 4px 8px; border-radius: 4px; cursor: pointer; font-size: 0.8em; font-weight: 600;">Waive</button>
+                                                    </form>
+                                                    {% else %}
                                                     <span style="font-size: 0.85em; opacity: 0.7;">Returned</span>
+                                                    {% endif %}
                                                 {% endif %}
                                                 <a href="/borrow/receipt/{{ r.id }}" class="btn-sm" style="background: rgba(78, 115, 223, 0.15); color: #4e73df; padding: 4px 8px; border-radius: 4px; text-decoration: none; font-size: 0.85em; font-weight: 600;">📄 Slip</a>
                                             </div>

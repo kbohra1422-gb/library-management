@@ -38,6 +38,7 @@
 
             <!-- Registration Form -->
             <form action="{{ url_for('register_page') }}" method="POST" id="register-form" onsubmit="return validateRegisterForm()">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 
                 <div class="form-group">
                     <label for="full_name">Full Legal Name *</label>
@@ -53,10 +54,8 @@
                     <div class="form-group">
                         <label for="role">Account Type *</label>
                         <select id="role" name="role" class="form-control" required>
-                            <option value="Student" selected>🎓 Student</option>
-                            <option value="Faculty">👨‍🏫 Faculty / Teacher</option>
-                            <option value="Librarian">📖 Librarian</option>
-                            <option value="Admin">👑 Administrator</option>
+                            <option value="Student" {% if not prefill_data or prefill_data.role == 'Student' %}selected{% endif %}>🎓 Student</option>
+                            <option value="Faculty" {% if prefill_data and prefill_data.role == 'Faculty' %}selected{% endif %}>👨‍🏫 Faculty / Teacher</option>
                         </select>
                     </div>
                 </div>

@@ -1,0 +1,85 @@
+<div class="book-card">
+    <div class="book-card-cover">
+        <a href="{{ url_for('book_detail_page', book_id=book.id) }}" style="display:block; width:100%; height:100%;">
+            <img src="{{ book.cover_url or url_for('static', filename='images/cover-fallback.svg') }}"
+                 alt="{{ book.title }}"
+                 loading="lazy"
+                 onerror="this.onerror=null;this.src='{{ url_for('static', filename='images/cover-fallback.svg') }}';">
+        </a>
+
+        <div class="book-card-badges">
+            <span class="status-badge {% if book.status == 'Available' %}status-available{% else %}status-borrowed{% endif %}">
+                {{ book.status }}
+            </span>
+            {% if book.pdf_url %}
+                <span class="badge" style="background: rgba(99, 102, 241, 0.92); color: #fff; font-size: 0.68rem;">
+                    📄 E-Book
+                </span>
+            {% elif book.is_featured %}
+                <span class="badge" style="background: rgba(245, 158, 11, 0.92); color: #fff; font-size: 0.68rem;">
+                    ✨ Featured
+                </span>
+            {% endif %}
+        </div>
+
+        <form action="{{ url_for('toggle_favorite', book_id=book.id) }}" method="POST" class="book-card-fav-float" onsubmit="return toggleFavoriteAjax(event, this)">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+            {% set is_fav = book.id in favorite_ids %}
+            <button type="submit"
+                    class="fav-icon-btn {% if is_fav %}is-favorited{% endif %}"
+                    title="{% if is_fav %}Remove from Favorites{% else %}Add to Favorites{% endif %}"
+                    aria-label="Toggle Favorite">
+                {{ '❤️' if is_fav else '🤍' }}
+            </button>
+        </form>
+    </div>
+
+    <div class="book-card-body">
+        <div class="book-card-meta-row">
+            <span class="book-card-category" title="{{ book.category }}">{{ book.category }}</span>
+            {% if book.publication_year %}
+                <span class="book-card-year">{{ book.publication_year }}</span>
+            {% endif %}
+        </div>
+
+        <a href="{{ url_for('book_detail_page', book_id=book.id) }}" style="text-decoration:none; color:inherit;">
+            <h4 class="book-card-title" title="{{ book.title }}">{{ book.title }}</h4>
+        </a>
+
+        <p class="book-card-author" title="{{ book.author }}">By {{ book.author }}</p>
+
+        {% if book.subcategory %}
+            <div class="book-card-sub">🏷️ {{ book.subcategory }}</div>
+        {% endif %}
+
+        {% if book.description %}
+            <p class="book-card-desc">{{ book.description }}</p>
+        {% endif %}
+
+        <div class="book-card-actions">
+            {% if book.status == 'Available' and (book.available_copies is none or book.available_copies > 0) %}
+                <form action="{{ url_for('self_borrow_book', book_id=book.id) }}" method="POST" style="flex: 1; display:flex;">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <button type="submit" class="btn btn-primary btn-sm btn-block" title="Borrow this book for 14 days">
+                        📖 Borrow
+                    </button>
+                </form>
+            {% else %}
+                <a href="/reservations" class="btn btn-warning btn-sm" style="flex: 1; text-align:center;" title="Book is currently borrowed - reserve a hold">
+                    📌 Reserve
+                </a>
+            {% endif %}
+
+            {% if book.pdf_url %}
+                <a href="{{ url_for('e_book_reader', book_id=book.id) }}" class="btn btn-secondary btn-sm" title="Read E-Book">📄</a>
+            {% else %}
+                <a href="{{ url_for('book_detail_page', book_id=book.id) }}" class="btn btn-secondary btn-sm" title="View Book Details">ℹ️</a>
+            {% endif %}
+
+            {% if show_admin_controls and current_user and current_user.is_staff %}
+                <a href="/edit/{{ book.id }}" class="btn btn-secondary btn-sm" title="Edit Book">✏️</a>
+                <a href="/delete/{{ book.id }}" class="btn btn-danger btn-sm" onclick="return confirm('Delete {{ book.title }}?')" title="Delete Book">🗑️</a>
+            {% endif %}
+        </div>
+    </div>
+</div>

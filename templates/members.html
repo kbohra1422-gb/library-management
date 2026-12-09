@@ -65,6 +65,7 @@
             <div class="card form-card">
                 <h3>➕ Register New Member</h3>
                 <form action="/members/add" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="form-group">
                         <label for="name">Full Name *</label>
                         <input type="text" id="name" name="name" required placeholder="e.g. Rahul Sharma">

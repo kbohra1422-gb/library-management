@@ -29,7 +29,18 @@
 
         <div class="card">
             <h3 class="card-title">✏️ Edit Book Record</h3>
-            <form action="/edit/{{ book.id }}" method="POST">
+            <div style="display: flex; gap: 1rem; align-items: center; margin-bottom: 1.25rem; padding: 0.85rem; background: var(--surface-secondary); border-radius: var(--radius-md);">
+                <img src="{{ book.cover_url or url_for('static', filename='images/cover-fallback.svg') }}"
+                     alt="{{ book.title }}"
+                     style="width: 56px; height: 84px; aspect-ratio: 2 / 3; object-fit: cover; border-radius: 6px; box-shadow: var(--shadow-sm);"
+                     onerror="this.onerror=null;this.src='{{ url_for('static', filename='images/cover-fallback.svg') }}';">
+                <div>
+                    <strong>{{ book.title }}</strong>
+                    <div style="font-size: 0.85rem; color: var(--text-secondary);">By {{ book.author }}</div>
+                </div>
+            </div>
+            <form action="/edit/{{ book.id }}" method="POST" enctype="multipart/form-data">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                 
                 <div class="form-group">
                     <label for="title">Book Title *</label>
@@ -41,18 +52,79 @@
                     <input type="text" id="author" name="author" class="form-control" value="{{ book.author }}" required>
                 </div>
 
-                <div class="form-group">
-                    <label for="category">Category *</label>
-                    <input type="text" id="category" name="category" class="form-control" value="{{ book.category }}" required>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem;">
+                    <div class="form-group">
+                        <label for="category">Category *</label>
+                        <input list="category-options" id="category" name="category" class="form-control" value="{{ book.category }}" required>
+                        <datalist id="category-options">
+                            {% for cat in category_meta %}
+                                <option value="{{ cat.name }}">
+                            {% endfor %}
+                        </datalist>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="subcategory">Subcategory</label>
+                        <input type="text" id="subcategory" name="subcategory" class="form-control" value="{{ book.subcategory or '' }}">
+                    </div>
                 </div>
 
                 <div class="form-group">
-                    <label for="status">Status</label>
-                    <select id="status" name="status" class="form-control">
-                        <option value="Available" {% if book.status == 'Available' %}selected{% endif %}>Available</option>
-                        <option value="Borrowed" {% if book.status == 'Borrowed' %}selected{% endif %}>Borrowed</option>
-                    </select>
+                    <label for="description">Description</label>
+                    <textarea id="description" name="description" class="form-control" rows="3">{{ book.description or '' }}</textarea>
                 </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.9rem;">
+                    <div class="form-group">
+                        <label for="publication_year">Publication Year</label>
+                        <input type="number" id="publication_year" name="publication_year" class="form-control" value="{{ book.publication_year or '' }}" min="1000" max="2099">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="isbn">ISBN Code</label>
+                        <input type="text" id="isbn" name="isbn" class="form-control" value="{{ book.isbn or '' }}">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="status">Status</label>
+                        <select id="status" name="status" class="form-control">
+                            <option value="Available" {% if book.status == 'Available' %}selected{% endif %}>Available</option>
+                            <option value="Borrowed" {% if book.status == 'Borrowed' %}selected{% endif %}>Borrowed</option>
+                        </select>
+                    </div>
+                </div>
+
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.9rem;">
+                    <div class="form-group">
+                        <label for="total_copies">Total Copies *</label>
+                        <input type="number" id="total_copies" name="total_copies" class="form-control" value="{{ book.total_copies or 1 }}" min="1" max="500" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="available_copies">Available Copies *</label>
+                        <input type="number" id="available_copies" name="available_copies" class="form-control" value="{{ book.available_copies if book.available_copies is not none else 1 }}" min="0" max="500" required>
+                    </div>
+                </div>
+
+                <div class="form-group">
+                    <label for="cover_url">Cover Image URL</label>
+                    <input type="text" id="cover_url" name="cover_url" class="form-control" value="{{ book.cover_url or '' }}" placeholder="/static/covers/... or https://...">
+                </div>
+
+                <div class="form-group">
+                    <label for="pdf_file">📄 Replace E-Book PDF File</label>
+                    <input type="file" id="pdf_file" name="pdf_file" class="form-control" accept=".pdf">
+                </div>
+
+                <div class="form-group">
+                    <label for="pdf_url">🔗 E-Book PDF URL</label>
+                    <input type="url" id="pdf_url" name="pdf_url" class="form-control" value="{{ book.pdf_url or '' }}" placeholder="https://example.com/book.pdf">
+                </div>
+
+                <label style="display: flex; align-items: center; gap: 0.5rem; font-weight: 700; margin-bottom: 1rem; cursor: pointer;">
+                    <input type="checkbox" name="is_featured" value="1" {% if book.is_featured %}checked{% endif %} style="width: 16px; height: 16px;">
+                    <span>✨ Mark as Featured Book on Home Page</span>
+                </label>
 
                 <div style="display: flex; gap: 1rem; margin-top: 1.5rem;">
                     <button type="submit" class="btn btn-primary" style="flex: 1;">Save Changes</button>

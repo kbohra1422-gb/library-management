@@ -53,6 +53,7 @@
             <div class="card">
                 <h3 class="card-title">⭐ Leave a Review</h3>
                 <form action="/reviews/{{ book.id }}" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                     <div class="form-group">
                         <label for="reviewer_name">Your Name *</label>
                         <input type="text" id="reviewer_name" name="reviewer_name" class="form-control" required placeholder="e.g. Ananya Roy">

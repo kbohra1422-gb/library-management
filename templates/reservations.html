@@ -40,6 +40,7 @@
                 <h3 class="card-title">🔖 Place Hold Request</h3>
                 {% if borrowed_books and members %}
                     <form action="/reservations/create" method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <div class="form-group">
                             <label for="book_id">Select Borrowed Book *</label>
                             <select id="book_id" name="book_id" class="form-control" required>
@@ -49,6 +50,7 @@
                                 {% endfor %}
                             </select>
                         </div>
+                        {% if current_user.is_staff %}
                         <div class="form-group">
                             <label for="member_id">Select Member *</label>
                             <select id="member_id" name="member_id" class="form-control" required>
@@ -58,6 +60,12 @@
                                 {% endfor %}
                             </select>
                         </div>
+                        {% else %}
+                        <div class="form-group">
+                            <label>Reserving For</label>
+                            <input type="text" class="form-control" value="{{ current_user.full_name or current_user.username }}" disabled>
+                        </div>
+                        {% endif %}
                         <button type="submit" class="btn btn-primary btn-block">Place Reservation</button>
                     </form>
                 {% else %}
@@ -97,16 +105,24 @@
                                         </td>
                                         <td>{{ r.request_date[:10] if r.request_date else 'N/A' }}</td>
                                         <td>
-                                            <span class="badge {% if r.status == 'Pending' %}badge-borrowed{% else %}badge-available{% endif %}">
-                                                {{ r.status }}
+                                            <span class="badge {% if r.status == 'Pending' %}badge-borrowed{% elif r.status == 'Ready' %}badge-category{% elif r.status == 'Fulfilled' %}badge-available{% else %}badge-secondary{% endif %}">
+                                                {{ '✨ Ready for Pickup' if r.status == 'Ready' else r.status }}
                                             </span>
                                         </td>
                                         <td>
-                                            {% if r.status == 'Pending' %}
-                                                <a href="/reservations/cancel/{{ r.id }}" class="btn btn-sm btn-danger" onclick="return confirm('Cancel this hold request?')">Cancel Hold</a>
-                                            {% else %}
-                                                <span style="font-size: 0.85em; opacity: 0.7;">Completed</span>
-                                            {% endif %}
+                                            <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                                {% if r.status in ['Pending', 'Ready'] %}
+                                                    {% if current_user.is_staff and r.available_copies > 0 %}
+                                                    <form action="/reservations/issue/{{ r.id }}" method="POST" style="display:inline;">
+                                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                        <button type="submit" class="btn btn-sm btn-primary">📤 Issue Now</button>
+                                                    </form>
+                                                    {% endif %}
+                                                    <a href="/reservations/cancel/{{ r.id }}" class="btn btn-sm btn-danger" onclick="return confirm('Cancel this hold request?')">Cancel Hold</a>
+                                                {% else %}
+                                                    <span style="font-size: 0.85em; opacity: 0.7;">{{ r.status }}</span>
+                                                {% endif %}
+                                            </div>
                                         </td>
                                     </tr>
                                 {% endfor %}

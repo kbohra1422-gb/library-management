@@ -75,6 +75,7 @@
                 <div class="card" style="margin-bottom: 1.5rem;">
                     <h3 class="card-title">✏️ Edit Personal Details</h3>
                     <form action="{{ url_for('profile_page') }}" method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="action" value="update_info">
 
                         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; margin-bottom: 1rem;">
@@ -98,6 +99,7 @@
                 <div class="card" style="margin-bottom: 1.5rem;">
                     <h3 class="card-title">🔑 Change Password</h3>
                     <form action="{{ url_for('profile_page') }}" method="POST">
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                         <input type="hidden" name="action" value="change_password">
 
                         <div class="form-group" style="margin-bottom: 1rem;">
@@ -134,6 +136,7 @@
                                     <th>Issue Date</th>
                                     <th>Due Date</th>
                                     <th>Status</th>
+                                    <th>Action</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -141,9 +144,25 @@
                                 <tr>
                                     <td><strong>{{ b.book_title }}</strong></td>
                                     <td>{{ b.issue_date }}</td>
-                                    <td>{{ b.due_date }}</td>
                                     <td>
-                                        <span class="status-badge status-borrowed">{{ b.status }}</span>
+                                        {{ b.due_date }}
+                                        {% if b.status == 'Issued' and b.due_date < today_date %}
+                                            <span style="background: #ef4444; color: #fff; padding: 1px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">OVERDUE</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        <span class="status-badge status-{{ 'borrowed' if b.status == 'Issued' else 'available' }}">{{ b.status }}</span>
+                                    </td>
+                                    <td>
+                                        <div style="display: flex; gap: 6px; align-items: center;">
+                                            <a href="/borrow/receipt/{{ b.id }}" class="btn btn-sm btn-secondary">📄 Slip</a>
+                                            {% if b.status == 'Issued' and b.due_date >= today_date and b.renew_count < max_renewals %}
+                                            <form action="/borrow/renew/{{ b.id }}" method="POST" style="display:inline;">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                <button type="submit" class="btn btn-sm btn-primary">🔁 Renew (+7d)</button>
+                                            </form>
+                                            {% endif %}
+                                        </div>
                                     </td>
                                 </tr>
                                 {% endfor %}

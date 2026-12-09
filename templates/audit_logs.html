@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Security & Activity Audit Logs - LibManager Pro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+
+    {% set active_page = 'audit_logs' %}
+    {% include 'navbar.html' %}
+
+    <div class="container">
+
+        <!-- Flash Messages -->
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}">
+                            <span>{{ message }}</span>
+                        </div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <!-- Hero Header -->
+        <div class="hero-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 class="hero-title">🛡️ Activity Logs & Database Backup</h1>
+                <p class="hero-subtitle">Track authentication events, circulation changes, inventory edits, and download database snapshots.</p>
+            </div>
+            <a href="/admin/backup" class="btn btn-primary" style="white-space: nowrap;">
+                💾 Download DB Backup
+            </a>
+        </div>
+
+        <div class="card">
+            <div class="table-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem; margin-bottom: 1.25rem;">
+                <h3>📜 Recent System Events ({{ logs|length }})</h3>
+                <form action="/audit-logs" method="GET" style="display: flex; gap: 8px; flex-wrap: wrap;">
+                    <input type="text" name="q" value="{{ search_query }}" placeholder="Search actor or details..." class="form-control" style="width: 220px;">
+                    <select name="action" class="form-control" style="width: auto;">
+                        <option value="">All Events</option>
+                        {% for act in actions %}
+                            <option value="{{ act }}" {% if selected_action == act %}selected{% endif %}>{{ act }}</option>
+                        {% endfor %}
+                    </select>
+                    <button type="submit" class="btn btn-secondary">Filter</button>
+                    {% if search_query or selected_action %}
+                        <a href="/audit-logs" class="btn btn-clear">Reset</a>
+                    {% endif %}
+                </form>
+            </div>
+
+            <div class="table-wrapper">
+                {% if logs %}
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Log ID</th>
+                                <th>Timestamp</th>
+                                <th>Actor</th>
+                                <th>Event Type</th>
+                                <th>Details</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for log in logs %}
+                                <tr>
+                                    <td>#{{ log.id }}</td>
+                                    <td style="font-family: monospace; font-size: 0.85em;">{{ log.created_at }}</td>
+                                    <td><strong>@{{ log.username }}</strong></td>
+                                    <td>
+                                        <span class="badge {% if 'FAILED' in log.action or 'DELETE' in log.action %}badge-borrowed{% elif 'ADD' in log.action or 'ISSUE' in log.action or 'LOGIN' == log.action %}badge-available{% else %}badge-category{% endif %}">
+                                            {{ log.action }}
+                                        </span>
+                                    </td>
+                                    <td>{{ log.details }}</td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                {% else %}
+                    <div class="empty-state">
+                        <div class="empty-icon">🛡️</div>
+                        <p>No audit log events recorded yet.</p>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Pro &bull; Security & Audit Center</p>
+    </footer>
+
+    <script>
+        function toggleTheme() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            updateThemeButton(newTheme);
+        }
+        function updateThemeButton(theme) {
+            const icon = document.getElementById('theme-icon');
+            const label = document.getElementById('theme-label');
+            if (icon && label) {
+                icon.textContent = theme === 'dark' ? '☀️' : '🌙';
+                label.textContent = theme === 'dark' ? 'Light' : 'Dark';
+            }
+        }
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+            updateThemeButton(savedTheme);
+        })();
+    </script>
+</body>
+</html>
