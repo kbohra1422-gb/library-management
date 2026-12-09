@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 600" width="400" height="600">
+  <defs>
+    <linearGradient id="bgGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#4f46e5"/>
+      <stop offset="55%" stop-color="#6366f1"/>
+      <stop offset="100%" stop-color="#06b6d4"/>
+    </linearGradient>
+    <linearGradient id="spineGrad" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="rgba(15,23,42,0.35)"/>
+      <stop offset="100%" stop-color="rgba(15,23,42,0)"/>
+    </linearGradient>
+  </defs>
+  <rect width="400" height="600" rx="16" fill="url(#bgGrad)"/>
+  <rect width="32" height="600" fill="url(#spineGrad)"/>
+  <rect x="44" y="36" width="320" height="528" rx="10" fill="none" stroke="rgba(255,255,255,0.28)" stroke-width="2"/>
+  <circle cx="204" cy="240" r="64" fill="rgba(255,255,255,0.16)"/>
+  <path d="M168 214h30c9 0 16 6 16 14v44c-5-4-11-6-16-6h-30v-52zm72 0h-30c-9 0-16 6-16 14v44c5-4 11-6 16-6h30v-52z" fill="none" stroke="#ffffff" stroke-width="4" stroke-linejoin="round"/>
+  <text x="204" y="352" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="22" font-weight="700" fill="#ffffff" letter-spacing="1.5">LIBMANAGER</text>
+  <text x="204" y="384" text-anchor="middle" font-family="system-ui, -apple-system, sans-serif" font-size="14" font-weight="500" fill="rgba(255,255,255,0.8)">DIGITAL EDITION</text>
+</svg>
