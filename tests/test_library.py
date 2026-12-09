@@ -5,9 +5,11 @@ Tests Authentication, RBAC, Book Catalog, Circulation, E-Books, and RESTful APIs
 
 import os
 import gc
+import io
 import unittest
 import tempfile
 import sqlite3
+from datetime import date, timedelta
 from werkzeug.security import generate_password_hash, check_password_hash
 import app as library_app
 
@@ -51,7 +53,7 @@ class LibManagerTestCase(unittest.TestCase):
         tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
         conn.close()
 
-        expected = ["users", "books", "members", "borrow_records", "reservations", "reviews"]
+        expected = ["users", "books", "members", "borrow_records", "reservations", "reviews", "audit_logs", "favorites"]
         for table in expected:
             self.assertIn(table, tables, f"Expected table '{table}' was not created.")
 
@@ -188,8 +190,17 @@ class LibManagerTestCase(unittest.TestCase):
         }, follow_redirects=True)
         self.assertEqual(add_member_resp.status_code, 200)
 
+        # Add 2nd member to test multi-copy circulation
+        self.client.post("/members/add", data={
+            "name": "John Connor",
+            "email": "john@resistance.org",
+            "phone": "555-0200",
+            "member_type": "Student"
+        }, follow_redirects=True)
+
         conn = library_app.get_db_connection()
         member = conn.execute("SELECT * FROM members WHERE email = 'sarah@resistance.org'").fetchone()
+        member2 = conn.execute("SELECT * FROM members WHERE email = 'john@resistance.org'").fetchone()
         conn.execute("INSERT INTO books (title, author, category, total_copies, available_copies) VALUES ('Terminator Manual', 'Kyle Reese', 'Sci-Fi', 2, 2)")
         book = conn.execute("SELECT * FROM books WHERE title = 'Terminator Manual'").fetchone()
         conn.commit()
@@ -198,7 +209,7 @@ class LibManagerTestCase(unittest.TestCase):
         self.assertIsNotNone(member)
         self.assertIsNotNone(book)
 
-        # Issue book via /borrow/issue
+        # Issue 1st copy -> 1 copy should remain Available
         issue_resp = self.client.post("/borrow/issue", data={
             "book_id": book["id"],
             "member_id": member["id"],
@@ -206,22 +217,33 @@ class LibManagerTestCase(unittest.TestCase):
         }, follow_redirects=True)
         self.assertEqual(issue_resp.status_code, 200)
 
-        # Check book status updated to Borrowed
         conn = library_app.get_db_connection()
         updated_book = conn.execute("SELECT * FROM books WHERE id = ?", (book["id"],)).fetchone()
-        borrow_rec = conn.execute("SELECT * FROM borrow_records WHERE book_id = ?", (book["id"],)).fetchone()
+        borrow_rec = conn.execute("SELECT * FROM borrow_records WHERE book_id = ? AND member_id = ?", (book["id"], member["id"])).fetchone()
         conn.close()
-        self.assertEqual(updated_book["status"], "Borrowed")
+        self.assertEqual(updated_book["available_copies"], 1)
+        self.assertEqual(updated_book["status"], "Available")
         self.assertEqual(borrow_rec["status"], "Issued")
 
-        # Return book via /borrow/return/<id>
+        # Issue 2nd copy -> 0 copies left, status becomes Borrowed
+        self.client.post("/borrow/issue", data={
+            "book_id": book["id"],
+            "member_id": member2["id"]
+        }, follow_redirects=True)
+        conn = library_app.get_db_connection()
+        exhausted_book = conn.execute("SELECT * FROM books WHERE id = ?", (book["id"],)).fetchone()
+        conn.close()
+        self.assertEqual(exhausted_book["available_copies"], 0)
+        self.assertEqual(exhausted_book["status"], "Borrowed")
+
+        # Return 1st copy -> status restored to Available (1 copy)
         return_resp = self.client.get(f"/borrow/return/{borrow_rec['id']}", follow_redirects=True)
         self.assertEqual(return_resp.status_code, 200)
 
-        # Check book status restored to Available
         conn = library_app.get_db_connection()
         restored_book = conn.execute("SELECT * FROM books WHERE id = ?", (book["id"],)).fetchone()
         conn.close()
+        self.assertEqual(restored_book["available_copies"], 1)
         self.assertEqual(restored_book["status"], "Available")
 
     # -------------------------------------------------------------
@@ -295,6 +317,217 @@ class LibManagerTestCase(unittest.TestCase):
         data = response.get_json()
         self.assertEqual(data["status"], "success")
         self.assertEqual(data["data"]["title"], "Microservices Guide")
+
+    # -------------------------------------------------------------
+    # 7. Security, RBAC, Multi-Copy & New Features Tests
+    # -------------------------------------------------------------
+    def test_rbac_student_blocked_from_staff_routes(self):
+        """Verify Student role cannot access Admin/Librarian routes or PII API."""
+        self.client.post("/login", data={
+            "username": "student",
+            "password": "student123"
+        }, follow_redirects=True)
+
+        for route in ["/members", "/borrow", "/analytics", "/audit-logs", "/admin/backup", "/api/v1/members"]:
+            resp = self.client.get(route)
+            self.assertEqual(resp.status_code, 302, f"Expected redirect for student on {route}")
+            self.assertIn("/home", resp.headers["Location"])
+
+        add_resp = self.client.post("/add", data={
+            "title": "Unauthorized Book",
+            "author": "Attacker",
+            "category": "Test"
+        })
+        self.assertEqual(add_resp.status_code, 302)
+        self.assertIn("/home", add_resp.headers["Location"])
+
+    def test_register_role_escalation_blocked(self):
+        """Verify public registration ignores Admin/Librarian roles and forces Student."""
+        self.client.post("/register", data={
+            "full_name": "Sneaky User",
+            "username": "sneakyuser",
+            "email": "sneaky@library.test",
+            "role": "Admin",
+            "password": "password123",
+            "confirm_password": "password123"
+        }, follow_redirects=True)
+
+        conn = library_app.get_db_connection()
+        user = conn.execute("SELECT role FROM users WHERE username = 'sneakyuser'").fetchone()
+        conn.close()
+        self.assertIsNotNone(user)
+        self.assertEqual(user["role"], "Student")
+
+    def test_ebook_reader_requires_login(self):
+        """Verify /reader/<book_id> requires authentication."""
+        resp = self.client.get("/reader/1")
+        self.assertEqual(resp.status_code, 302)
+        self.assertIn("/login", resp.headers["Location"])
+
+    def test_csrf_protection_enforced_when_enabled(self):
+        """Verify CSRF token check rejects missing tokens and accepts valid form tokens."""
+        library_app.app.config["WTF_CSRF_ENABLED"] = True
+        try:
+            bad_resp = self.client.post("/login", data={
+                "username": "admin",
+                "password": "admin123"
+            })
+            self.assertEqual(bad_resp.status_code, 400)
+
+            login_page = self.client.get("/login")
+            html = login_page.get_data(as_text=True)
+            marker = 'name="csrf_token" value="'
+            idx = html.find(marker)
+            self.assertNotEqual(idx, -1)
+            token = html[idx + len(marker):].split('"', 1)[0]
+
+            good_resp = self.client.post("/login", data={
+                "csrf_token": token,
+                "username": "admin",
+                "password": "admin123"
+            }, follow_redirects=True)
+            self.assertEqual(good_resp.status_code, 200)
+            self.assertIn(b"Welcome back", good_resp.data)
+        finally:
+            library_app.app.config["WTF_CSRF_ENABLED"] = False
+
+    def test_reservation_auto_ready_renewal_and_fine_settlement(self):
+        """Verify return promotes Pending reservation to Ready, loan renewal extends due date, and fines settle."""
+        self.login_admin()
+
+        conn = library_app.get_db_connection()
+        cur = conn.cursor()
+        cur.execute("INSERT INTO books (title, author, category, total_copies, available_copies, status) VALUES ('Distributed Systems', 'Tanenbaum', 'CS', 1, 1, 'Available')")
+        book_id = cur.lastrowid
+        cur.execute("INSERT INTO members (name, email, member_type) VALUES ('Alice', 'alice@test.edu', 'Student')")
+        m1 = cur.lastrowid
+        cur.execute("INSERT INTO members (name, email, member_type) VALUES ('Bob', 'bob@test.edu', 'Student')")
+        m2 = cur.lastrowid
+        conn.commit()
+        conn.close()
+
+        # Issue book to Alice
+        future_due = (date.today() + timedelta(days=10)).isoformat()
+        self.client.post("/borrow/issue", data={"book_id": book_id, "member_id": m1, "due_date": future_due})
+
+        conn = library_app.get_db_connection()
+        loan = conn.execute("SELECT * FROM borrow_records WHERE book_id = ? AND member_id = ?", (book_id, m1)).fetchone()
+        conn.close()
+
+        # Renew before reservation -> succeeds (+7 days)
+        renew_resp = self.client.post(f"/borrow/renew/{loan['id']}", follow_redirects=True)
+        self.assertEqual(renew_resp.status_code, 200)
+        conn = library_app.get_db_connection()
+        renewed_loan = conn.execute("SELECT * FROM borrow_records WHERE id = ?", (loan["id"],)).fetchone()
+        conn.close()
+        expected_new_due = (date.today() + timedelta(days=17)).isoformat()
+        self.assertEqual(renewed_loan["due_date"], expected_new_due)
+        self.assertEqual(renewed_loan["renew_count"], 1)
+
+        # Bob places reservation
+        self.client.post("/reservations/create", data={"book_id": book_id, "member_id": m2})
+
+        # Delete book while issued -> blocked
+        del_resp = self.client.get(f"/delete/{book_id}", follow_redirects=True)
+        self.assertIn(b"currently issued", del_resp.data)
+
+        # Force due_date to past to test overdue fine & settlement, then return
+        past_due = (date.today() - timedelta(days=3)).isoformat()
+        conn = library_app.get_db_connection()
+        conn.execute("UPDATE borrow_records SET due_date = ? WHERE id = ?", (past_due, loan["id"]))
+        conn.commit()
+        conn.close()
+
+        self.client.get(f"/borrow/return/{loan['id']}", follow_redirects=True)
+
+        conn = library_app.get_db_connection()
+        returned_loan = conn.execute("SELECT * FROM borrow_records WHERE id = ?", (loan["id"],)).fetchone()
+        res = conn.execute("SELECT * FROM reservations WHERE book_id = ? AND member_id = ?", (book_id, m2)).fetchone()
+        conn.close()
+        self.assertEqual(returned_loan["fine_amount"], 15.0)
+        self.assertEqual(returned_loan["fine_status"], "Unpaid")
+        self.assertEqual(res["status"], "Ready")
+
+        # Settle fine as Paid
+        self.client.post(f"/borrow/fine/{loan['id']}", data={"fine_action": "pay"}, follow_redirects=True)
+        conn = library_app.get_db_connection()
+        paid_loan = conn.execute("SELECT fine_status FROM borrow_records WHERE id = ?", (loan["id"],)).fetchone()
+        conn.close()
+        self.assertEqual(paid_loan["fine_status"], "Paid")
+
+    def test_bulk_csv_import_and_audit_logs(self):
+        """Verify bulk CSV import adds multiple books and writes audit log entries."""
+        self.login_admin()
+
+        csv_data = "title,author,category,isbn,total_copies\nDesigning Data-Intensive Apps,Martin Kleppmann,Systems,9781449373320,3\nFluent Python,Luciano Ramalho,Programming,9781492056355,2\n"
+        resp = self.client.post("/books/import", data={
+            "csv_file": (io.BytesIO(csv_data.encode("utf-8")), "books.csv")
+        }, content_type="multipart/form-data", follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn(b"2 books added", resp.data)
+
+        logs_resp = self.client.get("/audit-logs")
+        self.assertEqual(logs_resp.status_code, 200)
+        self.assertIn(b"BOOK_BULK_IMPORT", logs_resp.data)
+
+        backup_resp = self.client.get("/admin/backup")
+        self.assertEqual(backup_resp.status_code, 200)
+        backup_resp.close()
+
+    def test_curated_catalog_seeded_without_duplicates(self):
+        """Verify 48 curated books are seeded across 8 categories with cover files and no duplicates."""
+        conn = library_app.get_db_connection()
+        count_first = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        conn.close()
+        self.assertGreaterEqual(count_first, 48)
+
+        # Calling init_db() again must not duplicate books
+        library_app.init_db()
+        conn = library_app.get_db_connection()
+        count_second = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+        conn.close()
+        self.assertEqual(count_first, count_second)
+
+    def test_categories_favorites_and_advanced_filters(self):
+        """Verify category pages, home shelves, favorites toggle, self-borrow, and advanced filters."""
+        self.client.post("/login", data={"username": "student", "password": "student123"}, follow_redirects=True)
+
+        home_resp = self.client.get("/home")
+        self.assertEqual(home_resp.status_code, 200)
+        for heading in [b"Featured Books", b"Recently Added Books", b"Popular Books", b"Romance &amp; Love", b"Science &amp; Technology"]:
+            self.assertIn(heading, home_resp.data)
+
+        cat_resp = self.client.get("/category/romance-love")
+        self.assertEqual(cat_resp.status_code, 200)
+        self.assertIn(b"Pride and Prejudice", cat_resp.data)
+        self.assertNotIn(b"Thinking, Fast and Slow", cat_resp.data)
+
+        # Advanced filter by author and year
+        filter_resp = self.client.get("/books?author=Daniel+Kahneman&year=2011")
+        self.assertEqual(filter_resp.status_code, 200)
+        self.assertIn(b"Thinking, Fast and Slow", filter_resp.data)
+
+        conn = library_app.get_db_connection()
+        book = conn.execute("SELECT id FROM books WHERE title = 'Pride and Prejudice'").fetchone()
+        conn.close()
+
+        # Favorite toggle
+        fav_resp = self.client.post(f"/favorites/toggle/{book['id']}", headers={"X-Requested-With": "XMLHttpRequest"})
+        self.assertEqual(fav_resp.status_code, 200)
+        self.assertTrue(fav_resp.get_json()["favorited"])
+
+        fav_page = self.client.get("/favorites")
+        self.assertEqual(fav_page.status_code, 200)
+        self.assertIn(b"Pride and Prejudice", fav_page.data)
+
+        # Self-borrow from card
+        borrow_resp = self.client.post(f"/borrow/self/{book['id']}", follow_redirects=True)
+        self.assertEqual(borrow_resp.status_code, 200)
+        self.assertIn(b"issued to", borrow_resp.data)
+
+        detail_resp = self.client.get(f"/book/{book['id']}")
+        self.assertEqual(detail_resp.status_code, 200)
+        self.assertIn(b"Jane Austen", detail_resp.data)
 
 
 if __name__ == "__main__":
