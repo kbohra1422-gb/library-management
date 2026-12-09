@@ -104,7 +104,8 @@
                 </div>
                 <div style="display: flex; gap: 0.6rem; flex-wrap: wrap;">
                     {% if current_user.role in ['Admin', 'Librarian'] %}
-                        <a href="/books" class="btn btn-primary btn-sm">➕ Add / Manage Books</a>
+                        <a href="/admin" class="btn btn-primary btn-sm">🛠️ Admin Dashboard</a>
+                        <a href="/books" class="btn btn-secondary btn-sm">➕ Manage Books</a>
                         <a href="/borrow" class="btn btn-secondary btn-sm">🔄 Issue / Return</a>
                         <a href="/analytics" class="btn btn-secondary btn-sm">📊 Analytics</a>
                     {% else %}
@@ -146,70 +147,77 @@
                     <h4 style="font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--warning);">
                         ⚠️ Your Active Borrowed Books{% if user_overdue_count > 0 %} ({{ user_overdue_count }} Overdue!){% endif %}:
                     </h4>
-                    <ul style="padding-left: 1.25rem; font-size: 0.88rem; color: var(--text-secondary);">
+                    <div style="display: flex; flex-direction: column; gap: 0.5rem;">
                         {% for ub in user_borrows %}
-                            <li>
-                                <strong>{{ ub.book_title }}</strong> (Due on: {{ ub.due_date }})
-                                {% if ub.due_date < today_date %}
-                                    <span style="background: #ef4444; color: #fff; padding: 1px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; margin-left: 4px;">OVERDUE</span>
-                                {% endif %}
-                            </li>
+                            <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; font-size: 0.88rem; color: var(--text-secondary);">
+                                <div>
+                                    <a href="{{ url_for('book_detail_page', book_id=ub.book_id) }}" style="color: var(--text-primary); font-weight: 700; text-decoration: none;">{{ ub.book_title }}</a>
+                                    (Due on: {{ ub.due_date }})
+                                    {% if ub.due_date < today_date %}
+                                        <span style="background: #ef4444; color: #fff; padding: 1px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; margin-left: 4px;">OVERDUE</span>
+                                    {% endif %}
+                                </div>
+                                <form action="{{ url_for('return_self_book', id=ub.id) }}" method="POST" style="display:inline;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-secondary" onclick="return confirm('Return {{ ub.book_title }}?')">↩️ Return Book</button>
+                                </form>
+                            </div>
                         {% endfor %}
-                    </ul>
+                    </div>
                 </div>
             {% endif %}
         </div>
         {% endif %}
 
-        <!-- Live Statistics Counter Grid -->
+        <!-- Clickable Live Dashboard Statistics Grid -->
         <div class="stats-grid">
-            <div class="stat-card">
+            <a href="/books" class="stat-card" title="View all books in catalog">
                 <div class="stat-icon icon-purple">📚</div>
                 <div class="stat-info">
                     <h4>Total Books</h4>
                     <div class="stat-value">{{ stats.total }}</div>
                 </div>
-            </div>
+            </a>
 
-            <div class="stat-card">
+            <a href="/books?status=Available" class="stat-card" title="Filter available books">
                 <div class="stat-icon icon-green">✅</div>
                 <div class="stat-info">
-                    <h4>Available Copies</h4>
+                    <h4>Available Books</h4>
                     <div class="stat-value">{{ stats.available }}</div>
                 </div>
-            </div>
+            </a>
 
-            <div class="stat-card">
+            <a href="/books?status=Borrowed" class="stat-card" title="Filter borrowed books">
                 <div class="stat-icon icon-orange">⏳</div>
                 <div class="stat-info">
-                    <h4>Issued / Borrowed</h4>
+                    <h4>Borrowed Books</h4>
                     <div class="stat-value">{{ stats.borrowed }}</div>
                 </div>
-            </div>
+            </a>
 
-            <div class="stat-card">
-                <div class="stat-icon icon-blue">👥</div>
+            <a href="/categories" class="stat-card" title="Open all categories">
+                <div class="stat-icon icon-blue">🏷️</div>
                 <div class="stat-info">
-                    <h4>Active Members</h4>
-                    <div class="stat-value">{{ stats.members }}</div>
+                    <h4>Total Categories</h4>
+                    <div class="stat-value">{{ stats.categories }}</div>
                 </div>
-            </div>
+            </a>
 
-            <div class="stat-card">
-                <div class="stat-icon" style="background: rgba(139, 92, 246, 0.15); color: #8b5cf6;">📖</div>
+            <a href="/favorites" class="stat-card" title="View your favorites">
+                <div class="stat-icon" style="background: rgba(239, 68, 68, 0.12); color: #ef4444;">❤️</div>
                 <div class="stat-info">
-                    <h4>Digital E-Books</h4>
-                    <div class="stat-value">{{ stats.ebooks }}</div>
+                    <h4>My Favorites</h4>
+                    <div class="stat-value">{{ stats.favorites }}</div>
                 </div>
-            </div>
+            </a>
 
-            <div class="stat-card">
-                <div class="stat-icon" style="background: rgba(236, 72, 153, 0.15); color: #ec4899;">📌</div>
+            <a href="/reservations" class="stat-card" title="View reservations queue">
+                <div class="stat-icon" style="background: rgba(37, 99, 235, 0.12); color: var(--primary);">📌</div>
                 <div class="stat-info">
                     <h4>Reservations</h4>
                     <div class="stat-value">{{ stats.reservations }}</div>
                 </div>
-            </div>
+            </a>
         </div>
 
         <!-- Quick Access Service Tiles -->
@@ -330,11 +338,11 @@
             {% endfor %}
         </div>
 
-        <!-- 4-11. Genre Category Shelves (Romance, Science & Tech, Psychology, Economics, Fiction, Horror, Motivation, Biography) -->
+        <!-- 4-11. Genre Category Shelves (Exact Requested Sequence) -->
         {% set ordered_slugs = [
             'romance-love',
-            'science-technology',
             'psychology-human-behaviour',
+            'science-technology',
             'economics-finance',
             'fiction-fantasy',
             'horror-thriller-mystery',

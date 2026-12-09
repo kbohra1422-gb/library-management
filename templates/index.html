@@ -33,39 +33,39 @@
             <p class="hero-subtitle">Organize, track, borrow, and search your library records in real-time.</p>
         </div>
 
-        <!-- Dashboard Statistics Cards -->
+        <!-- Clickable Dashboard Statistics Cards -->
         <div class="stats-grid">
-            <div class="stat-card">
+            <a href="/books" class="stat-card {% if not selected_status and not selected_category %}stat-card-active{% endif %}" title="Show all books">
                 <div class="stat-icon icon-purple">📚</div>
                 <div class="stat-info">
                     <h4>Total Books</h4>
                     <div class="stat-value">{{ stats.total }}</div>
                 </div>
-            </div>
+            </a>
 
-            <div class="stat-card">
+            <a href="/books?status=Available" class="stat-card {% if selected_status == 'Available' %}stat-card-active{% endif %}" title="Show only available books">
                 <div class="stat-icon icon-green">✅</div>
                 <div class="stat-info">
-                    <h4>Available</h4>
+                    <h4>Available Books</h4>
                     <div class="stat-value">{{ stats.available }}</div>
                 </div>
-            </div>
+            </a>
 
-            <div class="stat-card">
+            <a href="/books?status=Borrowed" class="stat-card {% if selected_status == 'Borrowed' %}stat-card-active{% endif %}" title="Show only borrowed books">
                 <div class="stat-icon icon-amber">⏳</div>
                 <div class="stat-info">
-                    <h4>Borrowed</h4>
+                    <h4>Borrowed Books</h4>
                     <div class="stat-value">{{ stats.borrowed }}</div>
                 </div>
-            </div>
+            </a>
 
-            <div class="stat-card">
+            <a href="/categories" class="stat-card" title="Open Categories directory">
                 <div class="stat-icon icon-blue">🏷️</div>
                 <div class="stat-info">
-                    <h4>Categories</h4>
+                    <h4>Total Categories</h4>
                     <div class="stat-value">{{ stats.categories }}</div>
                 </div>
-            </div>
+            </a>
         </div>
 
         <!-- Grid Layout: Add Book Form (Staff Only) + Book List -->
@@ -118,14 +118,24 @@
                         </div>
 
                         <div class="form-group">
+                            <label for="publisher">Publisher</label>
+                            <input type="text" id="publisher" name="publisher" class="form-control" placeholder="e.g. Penguin Classics">
+                        </div>
+
+                        <div class="form-group">
                             <label for="description">Short Description</label>
                             <textarea id="description" name="description" class="form-control" rows="2" placeholder="Brief synopsis or book overview..."></textarea>
+                        </div>
+
+                        <div class="form-group">
+                            <label for="summary">Book Summary</label>
+                            <textarea id="summary" name="summary" class="form-control" rows="2" placeholder="Key takeaways or chapter summary..."></textarea>
                         </div>
 
                         <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.65rem;">
                             <div class="form-group">
                                 <label for="publication_year">Pub. Year</label>
-                                <input type="number" id="publication_year" name="publication_year" class="form-control" placeholder="e.g. 2018" min="1000" max="2099">
+                                <input type="number" id="publication_year" name="publication_year" class="form-control" placeholder="e.g. 2018" min="100" max="2099">
                             </div>
 
                             <div class="form-group">
@@ -140,8 +150,13 @@
                         </div>
 
                         <div class="form-group">
-                            <label for="cover_url">Cover Image URL</label>
-                            <input type="url" id="cover_url" name="cover_url" class="form-control" placeholder="https://covers.openlibrary.org/...">
+                            <label for="cover_file">🖼️ Upload Book Cover Image</label>
+                            <input type="file" id="cover_file" name="cover_file" class="form-control" accept=".jpg,.jpeg,.png,.webp">
+                        </div>
+
+                        <div class="form-group">
+                            <label for="cover_url">Or Cover Image URL</label>
+                            <input type="text" id="cover_url" name="cover_url" class="form-control" placeholder="https://covers.openlibrary.org/...">
                         </div>
 
                         <div class="form-group">
@@ -241,20 +256,19 @@
                         </select>
 
                         <select name="sort" class="form-control" style="width: auto;">
-                            <option value="newest" {% if selected_sort == 'newest' %}selected{% endif %}>Sort: Newest</option>
-                            <option value="popular" {% if selected_sort == 'popular' %}selected{% endif %}>Sort: Popular</option>
-                            <option value="featured" {% if selected_sort == 'featured' %}selected{% endif %}>Sort: Featured</option>
-                            <option value="title_asc" {% if selected_sort == 'title_asc' %}selected{% endif %}>Sort: Title (A-Z)</option>
-                            <option value="title_desc" {% if selected_sort == 'title_desc' %}selected{% endif %}>Sort: Title (Z-A)</option>
-                            <option value="author_asc" {% if selected_sort == 'author_asc' %}selected{% endif %}>Sort: Author (A-Z)</option>
-                            <option value="year_desc" {% if selected_sort == 'year_desc' %}selected{% endif %}>Sort: Year (Newest)</option>
-                            <option value="year_asc" {% if selected_sort == 'year_asc' %}selected{% endif %}>Sort: Year (Oldest)</option>
+                            <option value="newest" {% if selected_sort == 'newest' %}selected{% endif %}>Newest First</option>
+                            <option value="oldest" {% if selected_sort == 'oldest' %}selected{% endif %}>Oldest First</option>
+                            <option value="title_asc" {% if selected_sort == 'title_asc' %}selected{% endif %}>A to Z (Title)</option>
+                            <option value="title_desc" {% if selected_sort == 'title_desc' %}selected{% endif %}>Z to A (Title)</option>
+                            <option value="popular" {% if selected_sort == 'popular' %}selected{% endif %}>Most Popular</option>
+                            <option value="featured" {% if selected_sort == 'featured' %}selected{% endif %}>Featured First</option>
+                            <option value="author_asc" {% if selected_sort == 'author_asc' %}selected{% endif %}>Author (A-Z)</option>
+                            <option value="year_desc" {% if selected_sort == 'year_desc' %}selected{% endif %}>Year (Newest)</option>
+                            <option value="year_asc" {% if selected_sort == 'year_asc' %}selected{% endif %}>Year (Oldest)</option>
                         </select>
 
                         <button type="submit" class="btn btn-primary">Filter</button>
-                        {% if search_query or selected_category or selected_subcategory or selected_author or selected_status or selected_year or selected_sort != 'newest' %}
-                            <a href="/books" class="btn btn-secondary">Reset</a>
-                        {% endif %}
+                        <a href="/books" class="btn btn-secondary" title="Show all books and clear filters">All Books / Reset</a>
                         <a href="/export/csv?q={{ search_query }}&category={{ selected_category }}&status={{ selected_status }}" class="btn btn-secondary" title="Export matching books to CSV">📥 CSV</a>
                     </form>
                 </div>

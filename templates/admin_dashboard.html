@@ -1,0 +1,413 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Dashboard &amp; Purchases &bull; LibManager Pro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% set active_page = 'admin' %}
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="hero-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 class="hero-title">🛠️ Admin Dashboard &amp; Inventory Control</h1>
+                <p class="hero-subtitle">Record newly purchased library books, upload covers, manage categories &amp; authors, and monitor circulation.</p>
+            </div>
+            <div style="display: flex; gap: 0.6rem; flex-wrap: wrap;">
+                <a href="/borrow" class="btn btn-secondary">🔄 Circulation Desk</a>
+                <a href="/audit-logs" class="btn btn-secondary">🛡️ Audit Logs</a>
+                <a href="/admin/backup" class="btn btn-primary">💾 DB Backup</a>
+            </div>
+        </div>
+
+        <!-- Clickable Admin KPI Cards -->
+        <div class="stats-grid">
+            <a href="/books" class="stat-card">
+                <div class="stat-icon icon-blue">📚</div>
+                <div class="stat-info">
+                    <h4>Total Books</h4>
+                    <div class="stat-value">{{ stats.total_books }}</div>
+                </div>
+            </a>
+            <a href="/books?status=Available" class="stat-card">
+                <div class="stat-icon icon-green">✅</div>
+                <div class="stat-info">
+                    <h4>Available Books</h4>
+                    <div class="stat-value">{{ stats.available_books }}</div>
+                </div>
+            </a>
+            <a href="/books?status=Borrowed" class="stat-card">
+                <div class="stat-icon icon-amber">⏳</div>
+                <div class="stat-info">
+                    <h4>Borrowed Books</h4>
+                    <div class="stat-value">{{ stats.borrowed_books }}</div>
+                </div>
+            </a>
+            <a href="/categories" class="stat-card">
+                <div class="stat-icon icon-purple">🏷️</div>
+                <div class="stat-info">
+                    <h4>Categories</h4>
+                    <div class="stat-value">{{ stats.categories }}</div>
+                </div>
+            </a>
+            <a href="/borrow" class="stat-card">
+                <div class="stat-icon icon-orange">📖</div>
+                <div class="stat-info">
+                    <h4>Active / Returned</h4>
+                    <div class="stat-value">{{ stats.active_loans }} / {{ stats.returned_loans }}</div>
+                </div>
+            </a>
+            <div class="stat-card">
+                <div class="stat-icon icon-green">🧾</div>
+                <div class="stat-info">
+                    <h4>Purchase Spend</h4>
+                    <div class="stat-value">₹{{ "%.0f"|format(stats.purchase_spend) }}</div>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid-layout">
+            <!-- Left: Add Purchased Book Form -->
+            <div class="card">
+                <h3 class="card-title">🛒 Add Purchased Book to Inventory</h3>
+
+                <!-- ISBN Auto-Fetch -->
+                <div style="background: var(--primary-light); padding: 0.9rem; border-radius: var(--radius-md); margin-bottom: 1.15rem; border: 1px solid var(--primary-border);">
+                    <label for="purchase_isbn_fetch" style="font-size: 0.8rem; font-weight: 800; color: var(--primary); display: block; margin-bottom: 0.4rem;">🔍 Auto-Fill from ISBN</label>
+                    <div style="display: flex; gap: 8px;">
+                        <input type="text" id="purchase_isbn_fetch" placeholder="Enter ISBN (e.g. 9780141439518)" class="form-control">
+                        <button type="button" class="btn btn-primary btn-sm" onclick="fetchPurchaseIsbn()" id="btn-purchase-isbn">⚡ Fetch</button>
+                    </div>
+                    <small id="purchase-isbn-msg" style="display: block; font-size: 0.78rem; margin-top: 0.35rem; color: var(--text-secondary);"></small>
+                </div>
+
+                <form action="{{ url_for('admin_add_purchased_book') }}" method="POST" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                    <div class="form-group">
+                        <label for="p_cover_file">🖼️ Upload Book Cover Image (saved to static/uploads/books/)</label>
+                        <input type="file" id="p_cover_file" name="cover_file" class="form-control" accept=".jpg,.jpeg,.png,.webp">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="p_cover_url">Or Cover Image URL</label>
+                        <input type="text" id="p_cover_url" name="cover_url" class="form-control" placeholder="https://covers.openlibrary.org/...">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="p_title">Book Title *</label>
+                        <input type="text" id="p_title" name="title" class="form-control" placeholder="e.g. Clean Architecture" required>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="p_author">Author Name *</label>
+                        <input type="text" id="p_author" name="author" class="form-control" placeholder="e.g. Robert C. Martin" required>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                        <div class="form-group">
+                            <label for="p_category">Category *</label>
+                            <input list="admin-cat-options" id="p_category" name="category" class="form-control" placeholder="Select or type" required>
+                            <datalist id="admin-cat-options">
+                                {% for cat in category_meta %}
+                                    <option value="{{ cat.name }}">
+                                {% endfor %}
+                            </datalist>
+                        </div>
+                        <div class="form-group">
+                            <label for="p_subcategory">Subcategory</label>
+                            <input type="text" id="p_subcategory" name="subcategory" class="form-control" placeholder="e.g. Software Engineering">
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                        <div class="form-group">
+                            <label for="p_publisher">Publisher</label>
+                            <input type="text" id="p_publisher" name="publisher" class="form-control" placeholder="e.g. Pearson">
+                        </div>
+                        <div class="form-group">
+                            <label for="p_year">Publication Year</label>
+                            <input type="number" id="p_year" name="publication_year" class="form-control" placeholder="e.g. 2024" min="100" max="2099">
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="p_isbn">ISBN Number</label>
+                        <input type="text" id="p_isbn" name="isbn" class="form-control" placeholder="978-...">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="p_description">Book Description</label>
+                        <textarea id="p_description" name="description" class="form-control" rows="2" placeholder="Overview of the book..."></textarea>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="p_summary">Book Summary</label>
+                        <textarea id="p_summary" name="summary" class="form-control" rows="2" placeholder="Key themes or summary..."></textarea>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 0.65rem;">
+                        <div class="form-group">
+                            <label for="p_copies">Copies *</label>
+                            <input type="number" id="p_copies" name="copies_purchased" class="form-control" value="1" min="1" max="500" required>
+                        </div>
+                        <div class="form-group">
+                            <label for="p_price">Price (₹)</label>
+                            <input type="number" id="p_price" name="purchase_price" class="form-control" step="0.01" min="0" value="0">
+                        </div>
+                        <div class="form-group">
+                            <label for="p_date">Purchase Date</label>
+                            <input type="date" id="p_date" name="purchase_date" class="form-control" value="{{ today_date }}">
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="p_supplier">Supplier Name (Optional)</label>
+                        <input type="text" id="p_supplier" name="supplier_name" class="form-control" placeholder="e.g. Academic Book Distributors">
+                    </div>
+
+                    <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; font-weight: 600; margin-bottom: 0.65rem; cursor: pointer;">
+                        <input type="checkbox" name="add_copies_if_exists" value="1" checked>
+                        <span>Add copies automatically if ISBN/title already exists</span>
+                    </label>
+                    <label style="display: flex; align-items: center; gap: 0.5rem; font-size: 0.85rem; font-weight: 600; margin-bottom: 1rem; cursor: pointer;">
+                        <input type="checkbox" name="is_featured" value="1">
+                        <span>✨ Feature on Home Page</span>
+                    </label>
+
+                    <button type="submit" class="btn btn-primary btn-block">💾 Record Purchased Book</button>
+                </form>
+            </div>
+
+            <!-- Right: Purchase Records, Inventory, Categories, Authors & Borrow Logs -->
+            <div style="display: flex; flex-direction: column; gap: 1.5rem;">
+                <!-- Purchase History -->
+                <div class="card">
+                    <h3 class="card-title">🧾 Recent Library Purchases ({{ purchases|length }})</h3>
+                    <div class="table-wrapper">
+                        {% if purchases %}
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Date</th>
+                                    <th>Book</th>
+                                    <th>Copies</th>
+                                    <th>Unit Price</th>
+                                    <th>Supplier</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for p in purchases %}
+                                <tr>
+                                    <td>{{ p.purchase_date }}</td>
+                                    <td>
+                                        <a href="{{ url_for('book_detail_page', book_id=p.book_id) }}" style="color: var(--primary); font-weight: 700; text-decoration: none;">{{ p.book_title }}</a>
+                                        <div style="font-size: 0.8em; color: var(--text-muted);">{{ p.book_author }}{% if p.book_isbn %} &bull; {{ p.book_isbn }}{% endif %}</div>
+                                    </td>
+                                    <td><strong>+{{ p.copies_purchased }}</strong></td>
+                                    <td>₹{{ "%.2f"|format(p.purchase_price or 0) }}</td>
+                                    <td>{{ p.supplier_name or 'Direct' }}</td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        {% else %}
+                        <p style="color: var(--text-muted); font-size: 0.9rem;">No purchase invoices recorded yet. Use the form on the left to log a new library purchase.</p>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <!-- Categories & Authors Management -->
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 1.25rem;">
+                    <div class="card">
+                        <h3 class="card-title">🏷️ Manage Categories ({{ categories|length }})</h3>
+                        <form action="{{ url_for('admin_add_category') }}" method="POST" style="display: flex; gap: 6px; margin-bottom: 1rem;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <input type="text" name="icon" value="📚" class="form-control" style="width: 52px; text-align: center;">
+                            <input type="text" name="name" placeholder="New category name" class="form-control" required>
+                            <button type="submit" class="btn btn-sm btn-primary">Add</button>
+                        </form>
+                        <div style="max-height: 220px; overflow-y: auto;">
+                            {% for c in categories %}
+                            <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: 0.88rem;">
+                                <a href="{{ url_for('category_page', slug=c.slug) }}" style="text-decoration: none; color: var(--text-primary); font-weight: 600;">{{ c.icon }} {{ c.name }}</a>
+                                <span class="badge badge-category">{{ c.book_count }}</span>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+
+                    <div class="card">
+                        <h3 class="card-title">✍️ Manage Authors ({{ authors|length }})</h3>
+                        <form action="{{ url_for('admin_rename_author') }}" method="POST" style="display: flex; gap: 6px; margin-bottom: 1rem; flex-wrap: wrap;">
+                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            <select name="author_id" class="form-control" style="flex: 1; min-width: 120px;" required>
+                                <option value="">Select author...</option>
+                                {% for a in authors %}
+                                    <option value="{{ a.id }}">{{ a.name }} ({{ a.book_count }})</option>
+                                {% endfor %}
+                            </select>
+                            <input type="text" name="new_name" placeholder="Rename / merge to..." class="form-control" style="flex: 1; min-width: 120px;" required>
+                            <button type="submit" class="btn btn-sm btn-secondary">Update</button>
+                        </form>
+                        <div style="max-height: 220px; overflow-y: auto;">
+                            {% for a in authors %}
+                            <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: 0.86rem;">
+                                <span>{{ a.name }}</span>
+                                <a href="/books?author={{ a.name }}" class="badge badge-category" style="text-decoration:none;">{{ a.book_count }} books</a>
+                            </div>
+                            {% endfor %}
+                        </div>
+                    </div>
+                </div>
+
+                <!-- Borrowing & Return Records Overview -->
+                <div class="card">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem;">
+                        <h3 class="card-title" style="margin-bottom: 0;">🔄 Recent Borrowing &amp; Return Records</h3>
+                        <a href="/borrow" class="btn btn-sm btn-secondary">Open Full Desk ➔</a>
+                    </div>
+                    <div class="table-wrapper">
+                        {% if borrow_logs %}
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Book</th>
+                                    <th>Member</th>
+                                    <th>Issued / Due</th>
+                                    <th>Status</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for r in borrow_logs %}
+                                <tr>
+                                    <td><strong>{{ r.book_title }}</strong></td>
+                                    <td>{{ r.member_name }}</td>
+                                    <td>{{ r.issue_date }} / {{ r.due_date }}</td>
+                                    <td><span class="badge {% if r.status == 'Issued' %}badge-borrowed{% else %}badge-available{% endif %}">{{ r.status }}</span></td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                        {% else %}
+                        <p style="color: var(--text-muted); font-size: 0.9rem;">No borrowing transactions recorded yet.</p>
+                        {% endif %}
+                    </div>
+                </div>
+
+                <!-- Book Inventory Quick Table -->
+                <div class="card">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 0.85rem;">
+                        <h3 class="card-title" style="margin-bottom: 0;">📚 Inventory Quick Management</h3>
+                        <a href="/books" class="btn btn-sm btn-primary">Full Catalog ➔</a>
+                    </div>
+                    <div class="table-wrapper">
+                        <table class="data-table">
+                            <thead>
+                                <tr>
+                                    <th>Title</th>
+                                    <th>Category</th>
+                                    <th>Copies</th>
+                                    <th>Status</th>
+                                    <th style="text-align: right;">Actions</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                {% for b in books %}
+                                <tr>
+                                    <td>
+                                        <a href="{{ url_for('book_detail_page', book_id=b.id) }}" style="color: inherit; text-decoration: none; font-weight: 700;">{{ b.title }}</a>
+                                        <div style="font-size: 0.8em; color: var(--text-muted);">{{ b.author }}</div>
+                                    </td>
+                                    <td><span class="badge badge-category">{{ b.category }}</span></td>
+                                    <td><strong>{{ b.available_copies if b.available_copies is not none else 1 }}</strong> / {{ b.total_copies or 1 }}</td>
+                                    <td><span class="badge {% if b.status == 'Available' %}badge-available{% else %}badge-borrowed{% endif %}">{{ b.status }}</span></td>
+                                    <td style="text-align: right;">
+                                        <a href="/edit/{{ b.id }}" class="btn btn-sm btn-secondary">Edit</a>
+                                        <a href="/delete/{{ b.id }}" class="btn btn-sm btn-danger" onclick="return confirm('Delete {{ b.title }}?')">Delete</a>
+                                    </td>
+                                </tr>
+                                {% endfor %}
+                            </tbody>
+                        </table>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Digital Library &bull; Admin Control Panel</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const icon = document.getElementById('theme-icon');
+            const label = document.getElementById('theme-label');
+            if (icon && label) {
+                icon.textContent = currentTheme === 'dark' ? '☀️' : '🌙';
+                label.textContent = currentTheme === 'dark' ? 'Light' : 'Dark';
+            }
+        }
+        function toggleTheme() {
+            const currentTheme = document.documentElement.getAttribute('data-theme') || 'light';
+            const newTheme = currentTheme === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', newTheme);
+            localStorage.setItem('theme', newTheme);
+            updateThemeUI();
+        }
+        async function fetchPurchaseIsbn() {
+            const isbnVal = (document.getElementById('purchase_isbn_fetch').value || '').trim();
+            const msg = document.getElementById('purchase-isbn-msg');
+            const btn = document.getElementById('btn-purchase-isbn');
+            if (!isbnVal) {
+                msg.textContent = '❌ Please enter an ISBN first.';
+                return;
+            }
+            msg.textContent = '⏳ Fetching from Open Library...';
+            btn.disabled = true;
+            try {
+                const res = await fetch('/api/isbn/' + encodeURIComponent(isbnVal));
+                const data = await res.json();
+                if (data.success) {
+                    document.getElementById('p_title').value = data.title || '';
+                    document.getElementById('p_author').value = data.author || '';
+                    document.getElementById('p_category').value = data.category || '';
+                    document.getElementById('p_isbn').value = isbnVal;
+                    document.getElementById('p_cover_url').value = data.cover_url || '';
+                    if (data.publish_date) {
+                        const m = String(data.publish_date).match(/\d{4}/);
+                        if (m) document.getElementById('p_year').value = m[0];
+                    }
+                    msg.textContent = '✅ Book details populated!';
+                } else {
+                    msg.textContent = '⚠️ ISBN not found. Please enter manually.';
+                }
+            } catch (e) {
+                msg.textContent = '❌ Network error fetching ISBN.';
+            } finally {
+                btn.disabled = false;
+            }
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>

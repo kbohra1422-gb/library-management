@@ -53,7 +53,7 @@ class LibManagerTestCase(unittest.TestCase):
         tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
         conn.close()
 
-        expected = ["users", "books", "members", "borrow_records", "reservations", "reviews", "audit_logs", "favorites"]
+        expected = ["users", "books", "members", "borrow_records", "reservations", "reviews", "audit_logs", "favorites", "categories", "authors", "purchase_records"]
         for table in expected:
             self.assertIn(table, tables, f"Expected table '{table}' was not created.")
 
@@ -479,7 +479,7 @@ class LibManagerTestCase(unittest.TestCase):
         conn = library_app.get_db_connection()
         count_first = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
         conn.close()
-        self.assertGreaterEqual(count_first, 48)
+        self.assertGreaterEqual(count_first, 52)
 
         # Calling init_db() again must not duplicate books
         library_app.init_db()
@@ -528,6 +528,76 @@ class LibManagerTestCase(unittest.TestCase):
         detail_resp = self.client.get(f"/book/{book['id']}")
         self.assertEqual(detail_resp.status_code, 200)
         self.assertIn(b"Jane Austen", detail_resp.data)
+        self.assertIn(b"Return Book", detail_resp.data)
+
+        # Self-return from Book Details
+        conn = library_app.get_db_connection()
+        loan = conn.execute("SELECT id FROM borrow_records WHERE book_id = ? AND status = 'Issued'", (book["id"],)).fetchone()
+        conn.close()
+        ret_resp = self.client.post(f"/borrow/return-self/{loan['id']}", follow_redirects=True)
+        self.assertEqual(ret_resp.status_code, 200)
+        self.assertIn(b"Book returned successfully", ret_resp.data)
+
+    def test_admin_dashboard_purchase_cover_upload_and_categories(self):
+        """Verify Admin Dashboard, Add Purchased Book with cover upload, duplicate ISBN protection, and category/author management."""
+        self.login_admin()
+
+        admin_resp = self.client.get("/admin")
+        self.assertEqual(admin_resp.status_code, 200)
+        self.assertIn(b"Add Purchased Book to Inventory", admin_resp.data)
+
+        # Fake tiny PNG header for upload verification
+        png_bytes = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR\x00\x00\x00\x01\x00\x00\x00\x01\x08\x02\x00\x00\x00\x90wS\xde"
+        resp = self.client.post("/admin/purchase", data={
+            "title": "Clean Architecture",
+            "author": "Robert C. Martin",
+            "category": "Science & Technology",
+            "subcategory": "Software Engineering",
+            "publisher": "Pearson",
+            "publication_year": "2017",
+            "isbn": "9780134494166",
+            "description": "Craftsman software structure and architecture.",
+            "summary": "Explains SOLID principles and clean boundaries.",
+            "copies_purchased": "4",
+            "purchase_price": "599.50",
+            "supplier_name": "Tech Books India",
+            "cover_file": (io.BytesIO(png_bytes), "clean_arch.png")
+        }, content_type="multipart/form-data", follow_redirects=True)
+        self.assertEqual(resp.status_code, 200)
+        self.assertIn(b"Purchased &amp; added", resp.data)
+
+        conn = library_app.get_db_connection()
+        book = conn.execute("SELECT * FROM books WHERE isbn = '9780134494166'").fetchone()
+        purchase = conn.execute("SELECT * FROM purchase_records WHERE book_id = ?", (book["id"],)).fetchone()
+        conn.close()
+
+        self.assertIsNotNone(book)
+        self.assertEqual(book["total_copies"], 4)
+        self.assertEqual(book["available_copies"], 4)
+        self.assertTrue(book["cover_url"].startswith("/static/uploads/books/"))
+        uploaded_file_path = book["cover_url"].lstrip("/")
+        self.assertTrue(os.path.exists(uploaded_file_path))
+        if os.path.exists(uploaded_file_path):
+            os.unlink(uploaded_file_path)
+
+        self.assertIsNotNone(purchase)
+        self.assertEqual(purchase["copies_purchased"], 4)
+        self.assertEqual(purchase["supplier_name"], "Tech Books India")
+
+        # Duplicate ISBN without add_copies_if_exists -> blocked
+        dup_resp = self.client.post("/admin/purchase", data={
+            "title": "Clean Architecture",
+            "author": "Robert C. Martin",
+            "category": "Science & Technology",
+            "isbn": "9780134494166",
+            "copies_purchased": "2"
+        }, follow_redirects=True)
+        self.assertIn(b"Duplicate ISBN/title detected", dup_resp.data)
+
+        # Category creation & oldest sorting
+        self.client.post("/admin/categories/add", data={"name": "Art & Design", "icon": "🎨"}, follow_redirects=True)
+        sort_resp = self.client.get("/books?sort=oldest")
+        self.assertEqual(sort_resp.status_code, 200)
 
 
 if __name__ == "__main__":

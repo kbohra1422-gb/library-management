@@ -60,12 +60,43 @@
                     </div>
                     {% endif %}
 
-                    <p style="color: var(--text-secondary); line-height: 1.75; margin-bottom: 1.5rem; font-size: 0.98rem;">
-                        {{ book.description or 'No synopsis recorded for this edition yet.' }}
+                    <p style="color: var(--text-secondary); line-height: 1.75; margin-bottom: 1.15rem; font-size: 0.98rem;">
+                        {{ book.description or 'Curated edition available in the LibManager Digital Library collection.' }}
                     </p>
 
+                    {% if book.summary %}
+                    <div style="background: var(--surface-secondary); border-left: 4px solid var(--primary); padding: 0.95rem 1.15rem; border-radius: var(--radius-sm); margin-bottom: 1.35rem;">
+                        <h4 style="font-size: 0.88rem; text-transform: uppercase; letter-spacing: 0.05em; color: var(--primary); margin-bottom: 0.35rem;">📖 Book Summary</h4>
+                        <p style="font-size: 0.92rem; color: var(--text-secondary); line-height: 1.65; margin: 0;">{{ book.summary }}</p>
+                    </div>
+                    {% endif %}
+
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 0.75rem; margin-bottom: 1.5rem; padding: 0.9rem 1rem; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--surface);">
+                        <div>
+                            <div style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">Publisher</div>
+                            <div style="font-weight: 700; font-size: 0.92rem;">{{ book.publisher or 'Standard Edition' }}</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">Publication Year</div>
+                            <div style="font-weight: 700; font-size: 0.92rem;">{{ book.publication_year or 'N/A' }}</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">ISBN</div>
+                            <div style="font-weight: 700; font-size: 0.92rem; font-family: monospace;">{{ book.isbn or 'N/A' }}</div>
+                        </div>
+                        <div>
+                            <div style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700; text-transform: uppercase;">Copies Available</div>
+                            <div style="font-weight: 700; font-size: 0.92rem;">{{ book.available_copies if book.available_copies is not none else 1 }} / {{ book.total_copies or 1 }}</div>
+                        </div>
+                    </div>
+
                     <div style="display: flex; gap: 0.75rem; flex-wrap: wrap; align-items: center;">
-                        {% if book.status == 'Available' and (book.available_copies is none or book.available_copies > 0) %}
+                        {% if active_user_loan %}
+                            <form action="{{ url_for('return_self_book', id=active_user_loan.id) }}" method="POST">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" class="btn btn-success" onclick="return confirm('Return {{ book.title }} now?')">↩️ Return Book (Due {{ active_user_loan.due_date }})</button>
+                            </form>
+                        {% elif book.status == 'Available' and (book.available_copies is none or book.available_copies > 0) %}
                             <form action="{{ url_for('self_borrow_book', book_id=book.id) }}" method="POST">
                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                                 <button type="submit" class="btn btn-primary">📖 Borrow Book (14 Days)</button>

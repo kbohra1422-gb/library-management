@@ -154,8 +154,14 @@
                                         <span class="status-badge status-{{ 'borrowed' if b.status == 'Issued' else 'available' }}">{{ b.status }}</span>
                                     </td>
                                     <td>
-                                        <div style="display: flex; gap: 6px; align-items: center;">
+                                        <div style="display: flex; gap: 6px; align-items: center; flex-wrap: wrap;">
                                             <a href="/borrow/receipt/{{ b.id }}" class="btn btn-sm btn-secondary">📄 Slip</a>
+                                            {% if b.status == 'Issued' %}
+                                            <form action="{{ url_for('return_self_book', id=b.id) }}" method="POST" style="display:inline;">
+                                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                                <button type="submit" class="btn btn-sm btn-success" onclick="return confirm('Return {{ b.book_title }}?')">↩️ Return</button>
+                                            </form>
+                                            {% endif %}
                                             {% if b.status == 'Issued' and b.due_date >= today_date and b.renew_count < max_renewals %}
                                             <form action="/borrow/renew/{{ b.id }}" method="POST" style="display:inline;">
                                                 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">

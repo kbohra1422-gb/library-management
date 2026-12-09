@@ -39,10 +39,17 @@
                     <h3 style="color: #fff; font-size: 1.25rem; margin: 0;">{{ cat.name }}</h3>
                 </div>
                 <div style="padding: 1.25rem; display: flex; flex-direction: column; flex: 1;">
-                    <p style="font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 1rem; flex: 1;">{{ cat.description }}</p>
+                    <p style="font-size: 0.9rem; color: var(--text-secondary); margin-bottom: 0.85rem; flex: 1;">{{ cat.description }}</p>
+                    {% if cat.subcategories %}
+                    <div style="display: flex; gap: 4px; flex-wrap: wrap; margin-bottom: 0.9rem;">
+                        {% for sc in cat.subcategories[:3] %}
+                            <span style="font-size: 0.72rem; background: var(--surface-secondary); color: var(--text-secondary); padding: 2px 8px; border-radius: 999px; font-weight: 600;">{{ sc }}</span>
+                        {% endfor %}
+                    </div>
+                    {% endif %}
                     <div style="display: flex; justify-content: space-between; align-items: center; font-size: 0.84rem; font-weight: 700; color: var(--primary); border-top: 1px solid var(--border); padding-top: 0.85rem;">
                         <span>✅ {{ cat.available }} Available</span>
-                        <span>Explore Shelf ➔</span>
+                        <span class="btn btn-sm btn-primary">View Books ➔</span>
                     </div>
                 </div>
             </a>

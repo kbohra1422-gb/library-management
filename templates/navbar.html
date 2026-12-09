@@ -21,6 +21,9 @@
                 <span>❤️</span><span>Favorites</span>
             </a>
             {% if current_user.is_staff %}
+            <a href="/admin" class="nav-item {% if active_page == 'admin' %}active{% endif %}">
+                <span>🛠️</span><span>Admin</span>
+            </a>
             <a href="/members" class="nav-item {% if active_page == 'members' %}active{% endif %}">
                 <span>👥</span><span>Members</span>
             </a>

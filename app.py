@@ -20,8 +20,11 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB upload cap
 
 UPLOAD_FOLDER = os.path.join("static", "uploads", "pdfs")
+COVER_UPLOAD_FOLDER = os.path.join("static", "uploads", "books")
 ALLOWED_EXTENSIONS = {"pdf"}
+ALLOWED_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+app.config["COVER_UPLOAD_FOLDER"] = COVER_UPLOAD_FOLDER
 
 # Borrowing policy constants
 BORROW_LIMITS = {
@@ -158,6 +161,39 @@ def init_db():
             FOREIGN KEY (book_id) REFERENCES books(id)
         )
     """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS categories (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            slug TEXT UNIQUE NOT NULL,
+            icon TEXT DEFAULT '📚',
+            description TEXT,
+            gradient TEXT DEFAULT 'linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)',
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS authors (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            name TEXT UNIQUE NOT NULL,
+            bio TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+        )
+    """)
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS purchase_records (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            book_id INTEGER NOT NULL,
+            copies_purchased INTEGER NOT NULL DEFAULT 1,
+            purchase_price REAL DEFAULT 0.0,
+            purchase_date DATE DEFAULT (date('now')),
+            supplier_name TEXT,
+            notes TEXT,
+            added_by TEXT,
+            created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+            FOREIGN KEY (book_id) REFERENCES books(id)
+        )
+    """)
 
     cursor = conn.cursor()
     cursor.execute("PRAGMA table_info(books)")
@@ -182,6 +218,10 @@ def init_db():
         cursor.execute("ALTER TABLE books ADD COLUMN is_featured INTEGER DEFAULT 0")
     if "popularity_score" not in existing_cols:
         cursor.execute("ALTER TABLE books ADD COLUMN popularity_score INTEGER DEFAULT 0")
+    if "publisher" not in existing_cols:
+        cursor.execute("ALTER TABLE books ADD COLUMN publisher TEXT")
+    if "summary" not in existing_cols:
+        cursor.execute("ALTER TABLE books ADD COLUMN summary TEXT")
 
     cursor.execute("PRAGMA table_info(borrow_records)")
     borrow_cols = [row[1] for row in cursor.fetchall()]
@@ -211,22 +251,59 @@ def init_db():
     seed_curated_catalog(conn)
 
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+    os.makedirs(app.config["COVER_UPLOAD_FOLDER"], exist_ok=True)
     os.makedirs(os.path.join("static", "covers"), exist_ok=True)
     conn.commit()
     conn.close()
 
 
+def _slugify(text):
+    clean = "".join(ch.lower() if ch.isalnum() else "-" for ch in text.strip())
+    while "--" in clean:
+        clean = clean.replace("--", "-")
+    return clean.strip("-") or "general"
+
+
+def sync_category_and_author(conn, category_name, author_name):
+    """Ensure category and author entries exist in their normalized lookup tables."""
+    if category_name:
+        meta = CATEGORY_BY_NAME.get(category_name, {})
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO categories (name, slug, icon, description, gradient)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (
+                category_name,
+                meta.get("slug") or _slugify(category_name),
+                meta.get("icon", "📚"),
+                meta.get("description", f"Explore curated titles in {category_name}."),
+                meta.get("gradient", "linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)")
+            )
+        )
+    if author_name:
+        conn.execute("INSERT OR IGNORE INTO authors (name) VALUES (?)", (author_name,))
+
+
 def seed_curated_catalog(conn):
     """Idempotently normalize existing books and seed curated digital library titles without duplicates."""
-    # Trim accidental whitespace on existing records & normalize legacy typo
     conn.execute("UPDATE books SET title = TRIM(title), author = TRIM(author), category = TRIM(category)")
     conn.execute(
         "UPDATE books SET title = 'Think and Grow Rich', author = 'Napoleon Hill' WHERE LOWER(TRIM(title)) = 'think and grow' AND LOWER(TRIM(author)) LIKE '%napoleon hill%'"
     )
 
+    for cat in CATEGORY_META:
+        conn.execute(
+            """
+            INSERT OR IGNORE INTO categories (name, slug, icon, description, gradient)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (cat["name"], cat["slug"], cat["icon"], cat["description"], cat["gradient"])
+        )
+
     for b in CURATED_BOOKS:
         existing = conn.execute(
-            "SELECT id, cover_url, subcategory, description, publication_year, isbn FROM books WHERE LOWER(TRIM(title)) = LOWER(?) OR (isbn IS NOT NULL AND isbn != '' AND isbn = ?)",
+            "SELECT id FROM books WHERE LOWER(TRIM(title)) = LOWER(?) OR (isbn IS NOT NULL AND isbn != '' AND isbn = ?)",
             (b["title"], b.get("isbn", ""))
         ).fetchone()
 
@@ -237,7 +314,9 @@ def seed_curated_catalog(conn):
                 SET author = ?,
                     category = ?,
                     subcategory = COALESCE(NULLIF(subcategory, ''), ?),
+                    publisher = COALESCE(NULLIF(publisher, ''), ?),
                     description = COALESCE(NULLIF(description, ''), ?),
+                    summary = COALESCE(NULLIF(summary, ''), ?),
                     publication_year = COALESCE(publication_year, ?),
                     isbn = COALESCE(NULLIF(isbn, ''), ?),
                     cover_url = COALESCE(NULLIF(cover_url, ''), ?),
@@ -249,7 +328,9 @@ def seed_curated_catalog(conn):
                     b["author"],
                     b["category"],
                     b["subcategory"],
+                    b.get("publisher"),
                     b["description"],
+                    b.get("summary"),
                     b["publication_year"],
                     b["isbn"],
                     b["cover_url"],
@@ -262,17 +343,19 @@ def seed_curated_catalog(conn):
             conn.execute(
                 """
                 INSERT INTO books (
-                    title, author, category, subcategory, description, publication_year,
+                    title, author, category, subcategory, publisher, description, summary, publication_year,
                     status, isbn, cover_url, total_copies, available_copies, is_featured, popularity_score
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     b["title"],
                     b["author"],
                     b["category"],
                     b["subcategory"],
+                    b.get("publisher"),
                     b["description"],
+                    b.get("summary"),
                     b["publication_year"],
                     b.get("status", "Available"),
                     b["isbn"],
@@ -283,6 +366,10 @@ def seed_curated_catalog(conn):
                     b.get("popularity_score", 80)
                 )
             )
+        sync_category_and_author(conn, b["category"], b["author"])
+
+    for row in conn.execute("SELECT DISTINCT category, author FROM books").fetchall():
+        sync_category_and_author(conn, row["category"], row["author"])
 
 
 def get_user_favorite_ids(conn, user_id=None):
@@ -372,6 +459,7 @@ def home_page():
     total_books = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
     available_books = conn.execute("SELECT COUNT(*) FROM books WHERE COALESCE(available_copies, 1) > 0 AND status = 'Available'").fetchone()[0]
     borrowed_books = conn.execute("SELECT COUNT(*) FROM books WHERE status = 'Borrowed' OR COALESCE(available_copies, 1) = 0").fetchone()[0]
+    total_categories = conn.execute("SELECT COUNT(DISTINCT category) FROM books").fetchone()[0]
     total_members = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
     total_reservations = conn.execute("SELECT COUNT(*) FROM reservations WHERE status IN ('Pending', 'Ready')").fetchone()[0]
     total_ebooks = conn.execute("SELECT COUNT(*) FROM books WHERE pdf_url IS NOT NULL AND pdf_url != ''").fetchone()[0]
@@ -460,6 +548,7 @@ def home_page():
         "total": total_books,
         "available": available_books,
         "borrowed": borrowed_books,
+        "categories": total_categories,
         "members": total_members,
         "reservations": total_reservations,
         "ebooks": total_ebooks,
@@ -490,17 +579,24 @@ def home_page():
 @app.route("/categories")
 @login_required
 def categories_directory():
-    """Dedicated Directory of all Book Genres & Categories."""
+    """Dedicated Directory of all Book Genres & Categories from SQLite."""
     conn = get_db_connection()
+    db_cats = conn.execute("SELECT * FROM categories ORDER BY id ASC").fetchall()
     cards = []
-    for cat in CATEGORY_META:
+    for cat in db_cats:
         count = conn.execute("SELECT COUNT(*) FROM books WHERE category = ?", (cat["name"],)).fetchone()[0]
         avail = conn.execute(
             "SELECT COUNT(*) FROM books WHERE category = ? AND status = 'Available'",
             (cat["name"],)
         ).fetchone()[0]
+        meta = CATEGORY_BY_NAME.get(cat["name"], {})
         cards.append({
-            **cat,
+            "name": cat["name"],
+            "slug": cat["slug"],
+            "icon": cat["icon"] or "📚",
+            "description": cat["description"] or f"Explore curated titles in {cat['name']}.",
+            "gradient": cat["gradient"] or "linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)",
+            "subcategories": meta.get("subcategories", []),
             "count": count,
             "available": avail
         })
@@ -512,13 +608,22 @@ def categories_directory():
 @login_required
 def category_page(slug):
     """Dedicated Category Page showing banner, stats, search/filters, and genre books."""
-    cat_info = CATEGORY_BY_SLUG.get(slug)
     conn = get_db_connection()
+    cat_row = conn.execute("SELECT * FROM categories WHERE slug = ?", (slug,)).fetchone()
+    cat_info = CATEGORY_BY_SLUG.get(slug)
 
-    if not cat_info:
-        # Support slugified fallback for any custom category name
+    if cat_row:
+        cat_info = {
+            "name": cat_row["name"],
+            "slug": cat_row["slug"],
+            "icon": cat_row["icon"] or "📚",
+            "description": cat_row["description"] or f"Explore all curated titles in {cat_row['name']}.",
+            "gradient": cat_row["gradient"] or "linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)",
+            "subcategories": CATEGORY_BY_NAME.get(cat_row["name"], {}).get("subcategories", [])
+        }
+    elif not cat_info:
         all_cats = conn.execute("SELECT DISTINCT category FROM books").fetchall()
-        matched_name = next((c["category"] for c in all_cats if c["category"].lower().replace(" ", "-") == slug.lower()), None)
+        matched_name = next((c["category"] for c in all_cats if _slugify(c["category"]) == slug.lower()), None)
         if not matched_name:
             conn.close()
             flash("Category not found.", "warning")
@@ -528,7 +633,7 @@ def category_page(slug):
             "slug": slug,
             "icon": "📚",
             "description": f"Explore all curated titles in {matched_name}.",
-            "gradient": "linear-gradient(135deg, #6366f1 0%, #4f46e5 100%)",
+            "gradient": "linear-gradient(135deg, #2563eb 0%, #1d4ed8 100%)",
             "subcategories": []
         }
 
@@ -593,6 +698,7 @@ def category_page(slug):
         (cat_info["name"],)
     ).fetchall()]
     favorite_ids = get_user_favorite_ids(conn)
+    all_db_cats = conn.execute("SELECT name, slug, icon FROM categories ORDER BY id ASC").fetchall()
     conn.close()
 
     return render_template(
@@ -611,7 +717,7 @@ def category_page(slug):
         selected_year=year_filter,
         selected_sort=sort_by,
         favorite_ids=favorite_ids,
-        all_categories=CATEGORY_META,
+        all_categories=all_db_cats,
         active_page="categories"
     )
 
@@ -619,7 +725,7 @@ def category_page(slug):
 @app.route("/book/<int:book_id>")
 @login_required
 def book_detail_page(book_id):
-    """Detailed book view with full description, cover, metadata, reviews, borrow & favorite controls."""
+    """Detailed book view with full description, summary, publisher, cover, borrow/return, and similar books."""
     conn = get_db_connection()
     book = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
     if not book:
@@ -634,6 +740,22 @@ def book_detail_page(book_id):
         (book["category"], book_id)
     ).fetchall()
     favorite_ids = get_user_favorite_ids(conn)
+
+    active_user_loan = None
+    user_email = session.get("email")
+    if user_email:
+        active_user_loan = conn.execute(
+            """
+            SELECT br.*
+            FROM borrow_records br
+            JOIN members m ON br.member_id = m.id
+            WHERE br.book_id = ? AND m.email = ? AND br.status = 'Issued'
+            ORDER BY br.id DESC LIMIT 1
+            """,
+            (book_id, user_email)
+        ).fetchone()
+
+    cat_row = conn.execute("SELECT * FROM categories WHERE name = ?", (book["category"],)).fetchone()
     conn.close()
 
     return render_template(
@@ -644,7 +766,8 @@ def book_detail_page(book_id):
         review_count=avg_row["count"],
         related_books=related_books,
         favorite_ids=favorite_ids,
-        category_meta=CATEGORY_BY_NAME.get(book["category"]),
+        active_user_loan=active_user_loan,
+        category_meta=cat_row or CATEGORY_BY_NAME.get(book["category"]),
         active_page="books"
     )
 
@@ -767,6 +890,47 @@ def self_borrow_book(book_id):
     return redirect(url_for("books_catalog"))
 
 
+@app.route("/borrow/return-self/<int:id>", methods=["POST"])
+@login_required
+def return_self_book(id):
+    """Allow a logged-in user to return their own borrowed book from Book Details, Home, or Profile."""
+    conn = get_db_connection()
+    record = conn.execute(
+        """
+        SELECT br.*, m.email as member_email
+        FROM borrow_records br
+        JOIN members m ON br.member_id = m.id
+        WHERE br.id = ?
+        """,
+        (id,)
+    ).fetchone()
+
+    if not record or record["status"] != "Issued":
+        conn.close()
+        flash("Active borrow record not found.", "danger")
+        return redirect(url_for("books_catalog"))
+
+    if not is_staff() and record["member_email"] != session.get("email"):
+        conn.close()
+        flash("Access denied: you can only return your own borrowed books.", "danger")
+        return redirect(url_for("home_page"))
+
+    fine, alert_msg = _perform_return(conn, record)
+    conn.commit()
+    conn.close()
+    if alert_msg:
+        flash(alert_msg, "info")
+    if fine > 0:
+        flash(f"Book returned! Late fine calculated: ₹{fine:.2f} (Unpaid)", "warning")
+    else:
+        flash("Book returned successfully! Thank you.", "success")
+
+    ref = request.referrer
+    if ref and ref.startswith(request.host_url):
+        return redirect(ref)
+    return redirect(url_for("book_detail_page", book_id=record["book_id"]))
+
+
 @app.route("/books")
 @app.route("/catalog")
 @login_required
@@ -817,7 +981,9 @@ def books_catalog():
             pass
 
     order_clause = " ORDER BY id DESC"
-    if sort_by == "popular":
+    if sort_by == "oldest":
+        order_clause = " ORDER BY id ASC"
+    elif sort_by == "popular":
         order_clause = " ORDER BY popularity_score DESC, id DESC"
     elif sort_by == "featured":
         order_clause = " ORDER BY is_featured DESC, popularity_score DESC, id DESC"
@@ -939,6 +1105,23 @@ def handle_pdf_upload(req, default_url=None):
     return pdf_url if pdf_url else default_url
 
 
+def handle_cover_upload(req, default_url=None):
+    """Save uploaded book cover image into static/uploads/books/ or return provided cover_url."""
+    cover_url = req.form.get("cover_url", "").strip()
+    if "cover_file" in req.files:
+        file = req.files["cover_file"]
+        if file and file.filename != "":
+            filename = secure_filename(file.filename)
+            ext = filename.rsplit(".", 1)[-1].lower() if "." in filename else ""
+            if ext in ALLOWED_IMAGE_EXTENSIONS:
+                unique_name = f"{uuid.uuid4().hex[:8]}_{filename}"
+                os.makedirs(app.config["COVER_UPLOAD_FOLDER"], exist_ok=True)
+                save_path = os.path.join(app.config["COVER_UPLOAD_FOLDER"], unique_name)
+                file.save(save_path)
+                return f"/static/uploads/books/{unique_name}"
+    return cover_url if cover_url else default_url
+
+
 @app.route("/add", methods=["POST"])
 @admin_required
 def add_book():
@@ -946,10 +1129,12 @@ def add_book():
     author = request.form.get("author", "").strip()
     category = request.form.get("category", "").strip()
     subcategory = request.form.get("subcategory", "").strip()
+    publisher = request.form.get("publisher", "").strip()
     description = request.form.get("description", "").strip()
+    summary = request.form.get("summary", "").strip()
     status = request.form.get("status", "Available").strip()
     isbn = request.form.get("isbn", "").strip()
-    cover_url = request.form.get("cover_url", "").strip()
+    cover_url = handle_cover_upload(request)
     is_featured = 1 if request.form.get("is_featured") else 0
     pdf_url = handle_pdf_upload(request)
 
@@ -972,28 +1157,30 @@ def add_book():
     if title and author and category:
         conn = get_db_connection()
         duplicate = conn.execute(
-            "SELECT id FROM books WHERE LOWER(TRIM(title)) = LOWER(?) AND LOWER(TRIM(author)) = LOWER(?)",
-            (title, author)
+            "SELECT id FROM books WHERE (LOWER(TRIM(title)) = LOWER(?) AND LOWER(TRIM(author)) = LOWER(?)) OR (? != '' AND isbn = ?)",
+            (title, author, isbn, isbn)
         ).fetchone()
         if duplicate:
             conn.close()
-            flash(f'"{title}" by {author} already exists in the catalog (duplicate prevented).', "warning")
+            flash(f'"{title}" by {author} (or matching ISBN) already exists in the catalog (duplicate prevented).', "warning")
             return redirect(url_for("books_catalog"))
 
         conn.execute(
             """
             INSERT INTO books (
-                title, author, category, subcategory, description, publication_year,
+                title, author, category, subcategory, publisher, description, summary, publication_year,
                 status, isbn, cover_url, total_copies, available_copies, pdf_url, is_featured, popularity_score
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
-                title, author, category, subcategory or None, description or None, pub_year,
+                title, author, category, subcategory or None, publisher or None,
+                description or None, summary or None, pub_year,
                 computed_status, isbn if isbn else None, cover_url if cover_url else None,
                 total_copies, available_copies, pdf_url, is_featured, 85 if is_featured else 70
             )
         )
+        sync_category_and_author(conn, category, author)
         log_activity("BOOK_ADD", f'Added "{title}" ({total_copies} copies)', conn=conn)
         conn.commit()
         conn.close()
@@ -1096,10 +1283,12 @@ def edit_book(id):
         author = request.form.get("author", "").strip()
         category = request.form.get("category", "").strip()
         subcategory = request.form.get("subcategory", "").strip()
+        publisher = request.form.get("publisher", "").strip()
         description = request.form.get("description", "").strip()
+        summary = request.form.get("summary", "").strip()
         status = request.form.get("status", "Available").strip()
         isbn = request.form.get("isbn", "").strip()
-        cover_url = request.form.get("cover_url", "").strip()
+        cover_url = handle_cover_upload(request, book["cover_url"])
         is_featured = 1 if request.form.get("is_featured") else 0
         pdf_url = handle_pdf_upload(request, book["pdf_url"])
 
@@ -1138,16 +1327,19 @@ def edit_book(id):
             conn.execute(
                 """
                 UPDATE books
-                SET title = ?, author = ?, category = ?, subcategory = ?, description = ?, publication_year = ?,
+                SET title = ?, author = ?, category = ?, subcategory = ?, publisher = ?,
+                    description = ?, summary = ?, publication_year = ?,
                     status = ?, isbn = ?, cover_url = ?, total_copies = ?, available_copies = ?, pdf_url = ?, is_featured = ?
                 WHERE id = ?
                 """,
                 (
-                    title, author, category, subcategory or None, description or None, pub_year,
+                    title, author, category, subcategory or None, publisher or None,
+                    description or None, summary or None, pub_year,
                     computed_status, isbn if isbn else None, cover_url if cover_url else None,
                     total_copies, new_avail, pdf_url, is_featured, id
                 )
             )
+            sync_category_and_author(conn, category, author)
             log_activity("BOOK_EDIT", f'Updated "{title}" (Total: {total_copies}, Avail: {new_avail})', conn=conn)
             conn.commit()
             conn.close()
@@ -1215,6 +1407,7 @@ def delete_book(id):
             flash(f'Cannot delete "{book["title"]}" because {active_loans} copy/copies are currently issued.', "danger")
             return redirect(url_for("books_catalog"))
 
+        conn.execute("DELETE FROM purchase_records WHERE book_id = ?", (id,))
         conn.execute("DELETE FROM favorites WHERE book_id = ?", (id,))
         conn.execute("DELETE FROM reviews WHERE book_id = ?", (id,))
         conn.execute("DELETE FROM reservations WHERE book_id = ?", (id,))
@@ -1226,6 +1419,262 @@ def delete_book(id):
 
     conn.close()
     return redirect(url_for("books_catalog"))
+
+
+@app.route("/admin")
+@admin_required
+def admin_dashboard():
+    """Dedicated Admin Dashboard for Purchased Books, Inventory, Categories, Authors, and Borrow Logs."""
+    conn = get_db_connection()
+
+    total_books = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+    available_books = conn.execute("SELECT COUNT(*) FROM books WHERE status = 'Available'").fetchone()[0]
+    borrowed_books = conn.execute("SELECT COUNT(*) FROM books WHERE status = 'Borrowed'").fetchone()[0]
+    total_copies_sum = conn.execute("SELECT COALESCE(SUM(COALESCE(total_copies, 1)), 0) FROM books").fetchone()[0]
+    avail_copies_sum = conn.execute("SELECT COALESCE(SUM(COALESCE(available_copies, 1)), 0) FROM books").fetchone()[0]
+    total_categories = conn.execute("SELECT COUNT(DISTINCT category) FROM books").fetchone()[0]
+    total_authors = conn.execute("SELECT COUNT(DISTINCT author) FROM books").fetchone()[0]
+    active_loans_count = conn.execute("SELECT COUNT(*) FROM borrow_records WHERE status = 'Issued'").fetchone()[0]
+    returned_loans_count = conn.execute("SELECT COUNT(*) FROM borrow_records WHERE status = 'Returned'").fetchone()[0]
+    total_purchase_spend = conn.execute("SELECT COALESCE(SUM(copies_purchased * purchase_price), 0) FROM purchase_records").fetchone()[0] or 0.0
+
+    books = conn.execute("SELECT * FROM books ORDER BY id DESC LIMIT 30").fetchall()
+    categories = conn.execute(
+        """
+        SELECT c.*, COUNT(b.id) as book_count
+        FROM categories c
+        LEFT JOIN books b ON b.category = c.name
+        GROUP BY c.id
+        ORDER BY c.id ASC
+        """
+    ).fetchall()
+    authors = conn.execute(
+        """
+        SELECT a.id, a.name, COUNT(b.id) as book_count
+        FROM authors a
+        LEFT JOIN books b ON b.author = a.name
+        GROUP BY a.id
+        ORDER BY a.name ASC
+        """
+    ).fetchall()
+    purchases = conn.execute(
+        """
+        SELECT p.*, b.title as book_title, b.author as book_author, b.isbn as book_isbn
+        FROM purchase_records p
+        JOIN books b ON p.book_id = b.id
+        ORDER BY p.id DESC LIMIT 25
+        """
+    ).fetchall()
+    borrow_logs = conn.execute(
+        """
+        SELECT r.*, b.title as book_title, m.name as member_name
+        FROM borrow_records r
+        JOIN books b ON r.book_id = b.id
+        JOIN members m ON r.member_id = m.id
+        ORDER BY r.id DESC LIMIT 25
+        """
+    ).fetchall()
+
+    conn.close()
+
+    stats = {
+        "total_books": total_books,
+        "available_books": available_books,
+        "borrowed_books": borrowed_books,
+        "total_copies": total_copies_sum,
+        "avail_copies": avail_copies_sum,
+        "borrowed_copies": max(0, total_copies_sum - avail_copies_sum),
+        "categories": total_categories,
+        "authors": total_authors,
+        "active_loans": active_loans_count,
+        "returned_loans": returned_loans_count,
+        "purchase_spend": total_purchase_spend
+    }
+
+    return render_template(
+        "admin_dashboard.html",
+        stats=stats,
+        books=books,
+        categories=categories,
+        authors=authors,
+        purchases=purchases,
+        borrow_logs=borrow_logs,
+        category_meta=CATEGORY_META,
+        today_date=date.today().isoformat(),
+        active_page="admin"
+    )
+
+
+@app.route("/admin/purchase", methods=["POST"])
+@admin_required
+def admin_add_purchased_book():
+    """Record newly purchased library books with cover upload, pricing, supplier, and duplicate ISBN protection."""
+    title = request.form.get("title", "").strip()
+    author = request.form.get("author", "").strip()
+    category = request.form.get("category", "").strip()
+    subcategory = request.form.get("subcategory", "").strip()
+    publisher = request.form.get("publisher", "").strip()
+    description = request.form.get("description", "").strip()
+    summary = request.form.get("summary", "").strip()
+    isbn = request.form.get("isbn", "").strip()
+    supplier_name = request.form.get("supplier_name", "").strip()
+    purchase_date = request.form.get("purchase_date", "").strip() or date.today().isoformat()
+    notes = request.form.get("notes", "").strip()
+    is_featured = 1 if request.form.get("is_featured") else 0
+    add_copies_if_exists = bool(request.form.get("add_copies_if_exists"))
+
+    cover_url = handle_cover_upload(request)
+    pdf_url = handle_pdf_upload(request)
+
+    pub_year = None
+    raw_year = request.form.get("publication_year", "").strip()
+    if raw_year:
+        try:
+            pub_year = int(raw_year)
+        except ValueError:
+            pub_year = None
+
+    try:
+        copies_purchased = max(1, int(request.form.get("copies_purchased", 1)))
+    except (ValueError, TypeError):
+        copies_purchased = 1
+
+    try:
+        purchase_price = max(0.0, float(request.form.get("purchase_price", 0) or 0))
+    except (ValueError, TypeError):
+        purchase_price = 0.0
+
+    if not (title and author and category):
+        flash("Title, Author, and Category are required to record a purchased book.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    conn = get_db_connection()
+    existing = None
+    if isbn:
+        existing = conn.execute("SELECT * FROM books WHERE isbn = ?", (isbn,)).fetchone()
+    if not existing:
+        existing = conn.execute(
+            "SELECT * FROM books WHERE LOWER(TRIM(title)) = LOWER(?) AND LOWER(TRIM(author)) = LOWER(?)",
+            (title, author)
+        ).fetchone()
+
+    if existing:
+        if not add_copies_if_exists:
+            conn.close()
+            flash(
+                f'Duplicate ISBN/title detected for "{existing["title"]}". Enable "Add copies if book already exists" to increase its stock.',
+                "warning"
+            )
+            return redirect(url_for("admin_dashboard"))
+
+        new_total = (existing["total_copies"] or 0) + copies_purchased
+        new_avail = (existing["available_copies"] if existing["available_copies"] is not None else 0) + copies_purchased
+        conn.execute(
+            """
+            UPDATE books
+            SET total_copies = ?, available_copies = ?, status = 'Available',
+                cover_url = COALESCE(NULLIF(?, ''), cover_url),
+                publisher = COALESCE(NULLIF(?, ''), publisher),
+                description = COALESCE(NULLIF(?, ''), description),
+                summary = COALESCE(NULLIF(?, ''), summary)
+            WHERE id = ?
+            """,
+            (new_total, new_avail, cover_url or "", publisher, description, summary, existing["id"])
+        )
+        book_id = existing["id"]
+        action_msg = f'Added {copies_purchased} purchased copies to existing "{existing["title"]}" (Total: {new_total}).'
+    else:
+        cursor = conn.cursor()
+        cursor.execute(
+            """
+            INSERT INTO books (
+                title, author, category, subcategory, publisher, description, summary, publication_year,
+                status, isbn, cover_url, total_copies, available_copies, pdf_url, is_featured, popularity_score
+            )
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'Available', ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                title, author, category, subcategory or None, publisher or None,
+                description or None, summary or None, pub_year,
+                isbn or None, cover_url or None, copies_purchased, copies_purchased,
+                pdf_url, is_featured, 85 if is_featured else 75
+            )
+        )
+        book_id = cursor.lastrowid
+        action_msg = f'Purchased & added "{title}" ({copies_purchased} copies) to catalog!'
+
+    conn.execute(
+        """
+        INSERT INTO purchase_records (book_id, copies_purchased, purchase_price, purchase_date, supplier_name, notes, added_by)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (book_id, copies_purchased, purchase_price, purchase_date, supplier_name or None, notes or None, session.get("username"))
+    )
+    sync_category_and_author(conn, category, author)
+    log_activity("BOOK_PURCHASE", f'Recorded purchase of {copies_purchased}x "{title}" @ ₹{purchase_price:.2f}', conn=conn)
+    conn.commit()
+    conn.close()
+
+    flash(action_msg, "success")
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/admin/categories/add", methods=["POST"])
+@admin_required
+def admin_add_category():
+    """Create a new book category in SQLite."""
+    name = request.form.get("name", "").strip()
+    icon = request.form.get("icon", "📚").strip() or "📚"
+    description = request.form.get("description", "").strip()
+    if not name:
+        flash("Category name is required.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    slug = _slugify(name)
+    conn = get_db_connection()
+    try:
+        conn.execute(
+            "INSERT INTO categories (name, slug, icon, description) VALUES (?, ?, ?, ?)",
+            (name, slug, icon, description or f"Explore curated titles in {name}.")
+        )
+        log_activity("CATEGORY_ADD", f'Added category "{name}"', conn=conn)
+        conn.commit()
+        flash(f'Category "{name}" added successfully!', "success")
+    except sqlite3.IntegrityError:
+        flash(f'Category "{name}" already exists.', "warning")
+    finally:
+        conn.close()
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/admin/authors/rename", methods=["POST"])
+@admin_required
+def admin_rename_author():
+    """Rename/consolidate an author name across authors and books tables."""
+    author_id = request.form.get("author_id")
+    new_name = request.form.get("new_name", "").strip()
+    if not author_id or not new_name:
+        flash("Author ID and new name are required.", "danger")
+        return redirect(url_for("admin_dashboard"))
+
+    conn = get_db_connection()
+    author_row = conn.execute("SELECT * FROM authors WHERE id = ?", (author_id,)).fetchone()
+    if author_row:
+        old_name = author_row["name"]
+        try:
+            conn.execute("UPDATE authors SET name = ? WHERE id = ?", (new_name, author_id))
+            conn.execute("UPDATE books SET author = ? WHERE author = ?", (new_name, old_name))
+            log_activity("AUTHOR_RENAME", f'Renamed author "{old_name}" -> "{new_name}"', conn=conn)
+            conn.commit()
+            flash(f'Author updated from "{old_name}" to "{new_name}".', "success")
+        except sqlite3.IntegrityError:
+            # Merge into existing target author name
+            conn.execute("UPDATE books SET author = ? WHERE author = ?", (new_name, old_name))
+            conn.execute("DELETE FROM authors WHERE id = ?", (author_id,))
+            conn.commit()
+            flash(f'Merged author "{old_name}" into "{new_name}".', "info")
+    conn.close()
+    return redirect(url_for("admin_dashboard"))
 
 
 @app.route("/export/csv")
@@ -1552,6 +2001,55 @@ def issue_book():
     return redirect(url_for("borrow_page"))
 
 
+def _perform_return(conn, record):
+    """Shared helper to return an issued loan, compute fine, restore copy count, and promote reservation."""
+    due_dt = datetime.strptime(record["due_date"], "%Y-%m-%d").date()
+    today_dt = date.today()
+    fine = 0.0
+    if today_dt > due_dt:
+        overdue_days = (today_dt - due_dt).days
+        fine = overdue_days * DAILY_FINE_RATE
+
+    fine_status = "Unpaid" if fine > 0 else "None"
+    conn.execute(
+        """
+        UPDATE borrow_records
+        SET status = 'Returned', return_date = date('now'), fine_amount = ?, fine_status = ?
+        WHERE id = ?
+        """,
+        (fine, fine_status, record["id"])
+    )
+
+    alert_msg = None
+    book = conn.execute("SELECT * FROM books WHERE id = ?", (record["book_id"],)).fetchone()
+    if book:
+        tot = book["total_copies"] or 1
+        curr_avail = book["available_copies"] if book["available_copies"] is not None else 0
+        new_avail = min(tot, curr_avail + 1)
+        new_status = "Available" if new_avail > 0 else "Borrowed"
+        conn.execute(
+            "UPDATE books SET available_copies = ?, status = ? WHERE id = ?",
+            (new_avail, new_status, book["id"])
+        )
+
+        next_res = conn.execute(
+            """
+            SELECT res.id, m.name as member_name
+            FROM reservations res
+            JOIN members m ON res.member_id = m.id
+            WHERE res.book_id = ? AND res.status = 'Pending'
+            ORDER BY res.id ASC LIMIT 1
+            """,
+            (book["id"],)
+        ).fetchone()
+        if next_res:
+            conn.execute("UPDATE reservations SET status = 'Ready' WHERE id = ?", (next_res["id"],))
+            alert_msg = f'Reservation Alert: "{book["title"]}" is now Ready for pickup by {next_res["member_name"]}!'
+
+    log_activity("BOOK_RETURN", f'Returned loan #{record["id"]} (Fine: ₹{fine:.2f})', conn=conn)
+    return fine, alert_msg
+
+
 @app.route("/borrow/return/<int:id>")
 @admin_required
 def return_book(id):
@@ -1559,51 +2057,10 @@ def return_book(id):
     record = conn.execute("SELECT * FROM borrow_records WHERE id = ?", (id,)).fetchone()
 
     if record and record["status"] == "Issued":
-        due_dt = datetime.strptime(record["due_date"], "%Y-%m-%d").date()
-        today_dt = date.today()
-        fine = 0.0
-        if today_dt > due_dt:
-            overdue_days = (today_dt - due_dt).days
-            fine = overdue_days * DAILY_FINE_RATE
-
-        fine_status = "Unpaid" if fine > 0 else "None"
-        conn.execute(
-            """
-            UPDATE borrow_records
-            SET status = 'Returned', return_date = date('now'), fine_amount = ?, fine_status = ?
-            WHERE id = ?
-            """,
-            (fine, fine_status, id)
-        )
-
-        book = conn.execute("SELECT * FROM books WHERE id = ?", (record["book_id"],)).fetchone()
-        if book:
-            tot = book["total_copies"] or 1
-            curr_avail = book["available_copies"] if book["available_copies"] is not None else 0
-            new_avail = min(tot, curr_avail + 1)
-            new_status = "Available" if new_avail > 0 else "Borrowed"
-            conn.execute(
-                "UPDATE books SET available_copies = ?, status = ? WHERE id = ?",
-                (new_avail, new_status, book["id"])
-            )
-
-            # Auto-promote the oldest Pending reservation for this book to Ready
-            next_res = conn.execute(
-                """
-                SELECT res.id, m.name as member_name
-                FROM reservations res
-                JOIN members m ON res.member_id = m.id
-                WHERE res.book_id = ? AND res.status = 'Pending'
-                ORDER BY res.id ASC LIMIT 1
-                """,
-                (book["id"],)
-            ).fetchone()
-            if next_res:
-                conn.execute("UPDATE reservations SET status = 'Ready' WHERE id = ?", (next_res["id"],))
-                flash(f'Reservation Alert: "{book["title"]}" is now Ready for pickup by {next_res["member_name"]}!', "info")
-
-        log_activity("BOOK_RETURN", f'Returned loan #{id} (Fine: ₹{fine:.2f})', conn=conn)
+        fine, alert_msg = _perform_return(conn, record)
         conn.commit()
+        if alert_msg:
+            flash(alert_msg, "info")
         if fine > 0:
             flash(f"Book returned! Late fine calculated: ₹{fine:.2f} (Unpaid)", "warning")
         else:
