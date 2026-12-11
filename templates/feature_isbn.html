@@ -1,0 +1,234 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Instant ISBN Auto-Fetch &bull; LibManager Pro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="hero-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 class="hero-title">🔍 Instant ISBN Auto-Fetch</h1>
+                <p class="hero-subtitle">Enter any 10-digit or 13-digit ISBN to retrieve metadata and cover images from Open Library before saving.</p>
+            </div>
+            <a href="/home#core-capabilities" class="btn btn-secondary">⬅️ Back to Core Capabilities</a>
+        </div>
+
+        <div class="grid-layout">
+            <!-- Left: ISBN Search + Fetched Preview -->
+            <div>
+                <div class="card" style="margin-bottom: 1.5rem;">
+                    <h3 class="card-title">⚡ Search by ISBN (10 or 13 Digits)</h3>
+                    <div style="display: flex; gap: 8px; margin-bottom: 0.85rem;">
+                        <input type="text" id="isbn-search-input" class="form-control" placeholder="e.g. 9780132350884 or 0141439513" onkeydown="if(event.key==='Enter'){event.preventDefault(); lookupIsbn();}">
+                        <button type="button" id="isbn-fetch-btn" class="btn btn-primary" onclick="lookupIsbn()" style="white-space: nowrap;">🔍 Fetch Details</button>
+                    </div>
+
+                    <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center; margin-bottom: 0.75rem;">
+                        <span style="font-size: 0.8rem; color: var(--text-muted); font-weight: 600;">Try examples:</span>
+                        <button type="button" class="btn btn-sm btn-secondary" onclick="trySampleIsbn('9780134494166')">Clean Architecture</button>
+                        <button type="button" class="btn btn-sm btn-secondary" onclick="trySampleIsbn('9780141439518')">Pride &amp; Prejudice</button>
+                        <button type="button" class="btn btn-sm btn-secondary" onclick="trySampleIsbn('0553380168')">10-Digit ISBN</button>
+                    </div>
+
+                    <div id="isbn-status-box" style="display: none; padding: 0.75rem 1rem; border-radius: var(--radius-sm); font-size: 0.9rem; font-weight: 600;"></div>
+                </div>
+
+                <!-- Live Preview Card -->
+                <div class="card" id="isbn-preview-card" style="display: none;">
+                    <h3 class="card-title">📖 Fetched Book Preview</h3>
+                    <div style="display: grid; grid-template-columns: 120px 1fr; gap: 1.25rem; align-items: start;">
+                        <div style="aspect-ratio: 2 / 3; border-radius: var(--radius-md); overflow: hidden; background: var(--surface-secondary); box-shadow: var(--shadow-md);">
+                            <img id="preview-cover" src="{{ url_for('static', filename='images/cover-fallback.svg') }}" alt="Fetched cover" style="width:100%; height:100%; object-fit:cover;" onerror="this.onerror=null;this.src='{{ url_for('static', filename='images/cover-fallback.svg') }}';">
+                        </div>
+                        <div>
+                            <h4 id="preview-title" style="font-size: 1.15rem; margin-bottom: 0.3rem;"></h4>
+                            <p id="preview-author" style="font-size: 0.9rem; color: var(--text-secondary); font-weight: 600; margin-bottom: 0.5rem;"></p>
+                            <div id="preview-meta" style="font-size: 0.84rem; color: var(--text-muted); margin-bottom: 0.65rem;"></div>
+                            <p id="preview-desc" style="font-size: 0.85rem; color: var(--text-secondary); margin: 0;"></p>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <!-- Right: Editable Save Form (Auto-Populated or Manual Entry) -->
+            <div class="card">
+                <h3 class="card-title">💾 Review &amp; Add to Library</h3>
+                {% if not current_user.is_staff %}
+                <div class="alert alert-info" style="margin-bottom: 1rem;">
+                    <span>ℹ️ You can look up and preview any ISBN here. Saving new books into the catalog requires Administrator or Librarian privileges.</span>
+                </div>
+                {% endif %}
+                <form action="{{ url_for('feature_isbn_save') }}" method="POST">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                        <div class="form-group">
+                            <label for="f_isbn">ISBN (10 or 13 digits)</label>
+                            <input type="text" id="f_isbn" name="isbn" class="form-control" placeholder="e.g. 9780134494166">
+                        </div>
+                        <div class="form-group">
+                            <label for="f_year">Publication Year</label>
+                            <input type="number" id="f_year" name="publication_year" class="form-control" placeholder="e.g. 2017" min="100" max="2099">
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="f_title">Book Title *</label>
+                        <input type="text" id="f_title" name="title" class="form-control" required placeholder="Auto-filled or enter manually">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="f_author">Author Name *</label>
+                        <input type="text" id="f_author" name="author" class="form-control" required placeholder="Auto-filled or enter manually">
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                        <div class="form-group">
+                            <label for="f_publisher">Publisher</label>
+                            <input type="text" id="f_publisher" name="publisher" class="form-control" placeholder="Publisher name">
+                        </div>
+                        <div class="form-group">
+                            <label for="f_category">Category *</label>
+                            <input list="isbn-cat-list" id="f_category" name="category" class="form-control" required placeholder="Select or type">
+                            <datalist id="isbn-cat-list">
+                                {% for c in category_meta %}
+                                    <option value="{{ c.name }}">
+                                {% endfor %}
+                            </datalist>
+                        </div>
+                    </div>
+
+                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 0.75rem;">
+                        <div class="form-group">
+                            <label for="f_cover">Cover Image URL</label>
+                            <input type="text" id="f_cover" name="cover_url" class="form-control" placeholder="https://covers.openlibrary.org/...">
+                        </div>
+                        <div class="form-group">
+                            <label for="f_copies">Total Copies *</label>
+                            <input type="number" id="f_copies" name="total_copies" class="form-control" value="2" min="1" max="500" required>
+                        </div>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="f_desc">Description</label>
+                        <textarea id="f_desc" name="description" class="form-control" rows="2" placeholder="Optional book description..."></textarea>
+                    </div>
+
+                    {% if current_user.is_staff %}
+                        <button type="submit" class="btn btn-primary btn-block">➕ Add to Library</button>
+                    {% else %}
+                        <a href="/books" class="btn btn-secondary btn-block" style="text-align:center;">📚 Browse Library Catalog</a>
+                    {% endif %}
+                </form>
+            </div>
+        </div>
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Pro &bull; Instant ISBN Auto-Fetch</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const i = document.getElementById('theme-icon'), l = document.getElementById('theme-label');
+            if (i && l) { i.textContent = t === 'dark' ? '☀️' : '🌙'; l.textContent = t === 'dark' ? 'Light' : 'Dark'; }
+        }
+        function toggleTheme() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const n = t === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', n);
+            localStorage.setItem('theme', n);
+            updateThemeUI();
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+
+        function trySampleIsbn(isbn) {
+            document.getElementById('isbn-search-input').value = isbn;
+            lookupIsbn();
+        }
+
+        function showStatus(msg, isError) {
+            const box = document.getElementById('isbn-status-box');
+            box.style.display = 'block';
+            box.style.background = isError ? 'var(--danger-bg)' : 'var(--success-bg)';
+            box.style.color = isError ? 'var(--danger)' : 'var(--success)';
+            box.style.border = '1px solid ' + (isError ? 'var(--danger-border)' : 'var(--success-border)');
+            box.textContent = msg;
+        }
+
+        async function lookupIsbn() {
+            const raw = (document.getElementById('isbn-search-input').value || '').trim();
+            const btn = document.getElementById('isbn-fetch-btn');
+            const box = document.getElementById('isbn-status-box');
+            if (!raw) {
+                showStatus('⚠️ Please enter a 10-digit or 13-digit ISBN number.', true);
+                return;
+            }
+            btn.disabled = true;
+            btn.textContent = '⏳ Fetching...';
+            box.style.display = 'block';
+            box.style.background = 'var(--info-bg)';
+            box.style.color = 'var(--info)';
+            box.style.border = '1px solid var(--info-border)';
+            box.textContent = '⏳ Querying Open Library API for ISBN ' + raw + '...';
+
+            try {
+                const res = await fetch('/api/isbn/' + encodeURIComponent(raw));
+                const data = await res.json();
+                if (data.success) {
+                    showStatus('✅ Book metadata retrieved from Open Library! Review details on the right and click Add to Library.', false);
+                    document.getElementById('f_isbn').value = data.isbn || raw;
+                    document.getElementById('f_title').value = data.title || '';
+                    document.getElementById('f_author').value = data.author || '';
+                    document.getElementById('f_publisher').value = data.publisher || '';
+                    document.getElementById('f_category').value = data.category || 'Science & Technology';
+                    document.getElementById('f_year').value = data.publication_year || '';
+                    document.getElementById('f_cover').value = data.cover_url || '';
+                    document.getElementById('f_desc').value = data.description || '';
+
+                    document.getElementById('preview-title').textContent = data.title || 'Untitled';
+                    document.getElementById('preview-author').textContent = 'By ' + (data.author || 'Unknown Author');
+                    document.getElementById('preview-meta').textContent =
+                        (data.publisher ? data.publisher + ' • ' : '') +
+                        (data.publication_year ? 'Published ' + data.publication_year + ' • ' : '') +
+                        'ISBN ' + (data.isbn || raw);
+                    document.getElementById('preview-desc').textContent = data.description || 'Ready to save to library inventory.';
+                    if (data.cover_url) {
+                        document.getElementById('preview-cover').src = data.cover_url;
+                    }
+                    document.getElementById('isbn-preview-card').style.display = 'block';
+                } else {
+                    showStatus('❌ ' + (data.message || 'ISBN not found. You can enter details manually on the right.'), true);
+                    document.getElementById('f_isbn').value = raw.replace(/[-\s]/g, '');
+                }
+            } catch (err) {
+                showStatus('❌ Open Library API unreachable. Please enter book details manually in the form.', true);
+                document.getElementById('f_isbn').value = raw.replace(/[-\s]/g, '');
+            } finally {
+                btn.disabled = false;
+                btn.textContent = '🔍 Fetch Details';
+            }
+        }
+    </script>
+</body>
+</html>

@@ -144,23 +144,31 @@
 
             {% if user_borrows %}
                 <div style="margin-top: 1rem; padding-top: 1rem; border-top: 1px dashed var(--border);">
-                    <h4 style="font-size: 0.9rem; margin-bottom: 0.5rem; color: var(--warning);">
-                        ⚠️ Your Active Borrowed Books{% if user_overdue_count > 0 %} ({{ user_overdue_count }} Overdue!){% endif %}:
-                    </h4>
+                    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; margin-bottom: 0.5rem;">
+                        <h4 style="font-size: 0.9rem; margin: 0; color: var(--warning);">
+                            ⚠️ Your Active Borrowed Books{% if user_overdue_count > 0 %} ({{ user_overdue_count }} Overdue &bull; Total Fine: ₹{{ "%.2f"|format(user_total_fine) }}){% endif %}
+                        </h4>
+                        <a href="/features/fines" class="btn btn-sm btn-secondary">⏱️ View Due Dates &amp; Fines</a>
+                    </div>
                     <div style="display: flex; flex-direction: column; gap: 0.5rem;">
                         {% for ub in user_borrows %}
                             <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; font-size: 0.88rem; color: var(--text-secondary);">
                                 <div>
                                     <a href="{{ url_for('book_detail_page', book_id=ub.book_id) }}" style="color: var(--text-primary); font-weight: 700; text-decoration: none;">{{ ub.book_title }}</a>
-                                    (Due on: {{ ub.due_date }})
-                                    {% if ub.due_date < today_date %}
-                                        <span style="background: #ef4444; color: #fff; padding: 1px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; margin-left: 4px;">OVERDUE</span>
+                                    &bull; Due: <strong>{{ ub.due_date }}</strong>
+                                    {% if ub.overdue_days > 0 %}
+                                        <span style="background: #ef4444; color: #fff; padding: 1px 6px; border-radius: 4px; font-size: 0.75rem; font-weight: 700; margin-left: 4px;">{{ ub.overdue_days }}d OVERDUE &bull; Fine: ₹{{ "%.2f"|format(ub.live_fine) }}</span>
+                                    {% else %}
+                                        <span style="color: var(--success); font-weight: 600; margin-left: 4px;">On Time (₹0.00)</span>
                                     {% endif %}
                                 </div>
-                                <form action="{{ url_for('return_self_book', id=ub.id) }}" method="POST" style="display:inline;">
-                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                                    <button type="submit" class="btn btn-sm btn-secondary" onclick="return confirm('Return {{ ub.book_title }}?')">↩️ Return Book</button>
-                                </form>
+                                <div style="display: flex; gap: 0.4rem;">
+                                    <a href="/borrow/receipt/{{ ub.id }}" class="btn btn-sm btn-secondary">🧾 Receipt</a>
+                                    <form action="{{ url_for('return_self_book', id=ub.id) }}" method="POST" style="display:inline;">
+                                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                        <button type="submit" class="btn btn-sm btn-secondary" onclick="return confirm('Return {{ ub.book_title }}?')">↩️ Return</button>
+                                    </form>
+                                </div>
                             </div>
                         {% endfor %}
                     </div>
@@ -367,49 +375,116 @@
             {% endfor %}
         {% endfor %}
 
-        <!-- Core Features Highlight Grid -->
-        <div class="section-header" style="margin-top: 1.5rem;">
+        <!-- Core Features Highlight Grid (Interactive & Clickable) -->
+        <div class="section-header" id="core-capabilities" style="margin-top: 1.5rem;">
             <div>
-                <h2 class="section-title">🚀 Core Capabilities & Highlights</h2>
-                <p class="section-subtitle">Built with modern Python Flask, SQLite, and glassmorphic UI architecture.</p>
+                <h2 class="section-title">🚀 Core Capabilities &amp; Highlights</h2>
+                <p class="section-subtitle">Click any capability card or Explore Feature button to inspect guides and launch live tools.</p>
             </div>
         </div>
 
         <div class="features-grid">
-            <div class="feature-box">
+            <div class="feature-box" role="button" tabindex="0" onclick="openFeatureModal('isbn')" onkeydown="if(event.key==='Enter')openFeatureModal('isbn')">
                 <div class="feature-icon-bubble icon-purple">🔍</div>
                 <h4>Instant ISBN Auto-Fetch</h4>
-                <p>Type or paste any 10 or 13-digit ISBN code. LibManager automatically queries the Open Library API to populate title, authors, subject tags, and cover images.</p>
+                <p>Type or paste any 10 or 13-digit ISBN code. LibManager queries the Open Library API to populate title, authors, publisher, year, and cover images.</p>
+                <div class="feature-box-footer">
+                    <span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 700;">Open Library API</span>
+                    <button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); openFeatureModal('isbn')">Explore Feature ➔</button>
+                </div>
             </div>
 
-            <div class="feature-box">
+            <div class="feature-box" role="button" tabindex="0" onclick="openFeatureModal('reader')" onkeydown="if(event.key==='Enter')openFeatureModal('reader')">
                 <div class="feature-icon-bubble icon-blue">📖</div>
                 <h4>Built-in E-Book PDF Reader</h4>
-                <p>Upload digital PDF editions of textbooks and research materials. Students and patrons can read books directly inside their browser with full-screen support.</p>
+                <p>Upload digital PDF editions securely and read them directly inside the browser with page navigation, zoom controls, and fullscreen mode.</p>
+                <div class="feature-box-footer">
+                    <span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 700;">Protected E-Books</span>
+                    <button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); openFeatureModal('reader')">Explore Feature ➔</button>
+                </div>
             </div>
 
-            <div class="feature-box">
+            <div class="feature-box" role="button" tabindex="0" onclick="openFeatureModal('fines')" onkeydown="if(event.key==='Enter')openFeatureModal('fines')">
                 <div class="feature-icon-bubble icon-green">⏱️</div>
-                <h4>Automated Fines & Due Dates</h4>
-                <p>System automatically calculates 14-day borrowing windows and dynamically computes overdue fines at ₹5 per day upon book returns.</p>
+                <h4>Automated Fines &amp; Due Dates</h4>
+                <p>Automatically assigns {{ policy.borrow_days }}-day due dates, detects overdue loans, and computes fines at ₹{{ "%.0f"|format(policy.daily_fine_rate) }} per day.</p>
+                <div class="feature-box-footer">
+                    <span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 700;">₹{{ "%.0f"|format(policy.daily_fine_rate) }}/day Policy</span>
+                    <button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); openFeatureModal('fines')">Explore Feature ➔</button>
+                </div>
             </div>
 
-            <div class="feature-box">
+            <div class="feature-box" role="button" tabindex="0" onclick="openFeatureModal('rbac')" onkeydown="if(event.key==='Enter')openFeatureModal('rbac')">
                 <div class="feature-icon-bubble icon-orange">👥</div>
                 <h4>Role-Based Access Control</h4>
-                <p>Secure login authentication for Administrators, Librarians, Faculty, and Students with hashed passwords and personalized dashboards.</p>
+                <p>Backend-enforced permissions for Administrators, Librarians, Faculty, and Students with secure sessions and user management.</p>
+                <div class="feature-box-footer">
+                    <span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 700;">Role: {{ current_user.role }}</span>
+                    <button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); openFeatureModal('rbac')">Explore Feature ➔</button>
+                </div>
             </div>
 
-            <div class="feature-box">
+            <div class="feature-box" role="button" tabindex="0" onclick="openFeatureModal('analytics')" onkeydown="if(event.key==='Enter')openFeatureModal('analytics')">
                 <div class="feature-icon-bubble" style="background: rgba(139, 92, 246, 0.15); color: #8b5cf6;">📊</div>
-                <h4>Visual Analytics & Charts</h4>
-                <p>Interactive category distributions, borrowing trends, and member demographics powered by responsive visual dashboards.</p>
+                <h4>Visual Analytics &amp; Charts</h4>
+                <p>Live bar, pie, and line charts displaying category distribution, most borrowed books, monthly trends, and active members.</p>
+                <div class="feature-box-footer">
+                    <span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 700;">Live SQLite Charts</span>
+                    <button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); openFeatureModal('analytics')">Explore Feature ➔</button>
+                </div>
             </div>
 
-            <div class="feature-box">
+            <div class="feature-box" role="button" tabindex="0" onclick="openFeatureModal('receipts')" onkeydown="if(event.key==='Enter')openFeatureModal('receipts')">
                 <div class="feature-icon-bubble" style="background: rgba(236, 72, 153, 0.15); color: #ec4899;">🧾</div>
                 <h4>Printable QR Loan Receipts</h4>
-                <p>Generate verifiable loan receipts complete with digital QR codes, issue records, member contacts, and return due dates.</p>
+                <p>Generate verifiable digital loan receipts with secure QR codes, PDF download, print layout, and instant receipt verification.</p>
+                <div class="feature-box-footer">
+                    <span style="font-size: 0.78rem; color: var(--text-muted); font-weight: 700;">QR &amp; PDF Receipts</span>
+                    <button type="button" class="btn btn-sm btn-primary" onclick="event.stopPropagation(); openFeatureModal('receipts')">Explore Feature ➔</button>
+                </div>
+            </div>
+        </div>
+
+        <!-- Feature Detail Modal -->
+        <div id="featureModalBackdrop" class="feature-modal-backdrop" onclick="if(event.target===this) closeFeatureModal()">
+            <div class="feature-modal" role="dialog" aria-modal="true" aria-labelledby="fm-title">
+                <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; margin-bottom: 1.25rem;">
+                    <div style="display: flex; align-items: center; gap: 0.9rem;">
+                        <div id="fm-icon" class="feature-icon-bubble icon-blue" style="margin-bottom: 0; font-size: 1.75rem;">🔍</div>
+                        <div>
+                            <h2 id="fm-title" style="font-size: 1.4rem; margin: 0;">Feature Title</h2>
+                            <span id="fm-badge" class="badge badge-category" style="margin-top: 4px; display: inline-block;">Interactive Tool</span>
+                        </div>
+                    </div>
+                    <button type="button" class="btn btn-sm btn-secondary" onclick="closeFeatureModal()" aria-label="Close modal">✕</button>
+                </div>
+
+                <div style="display: flex; flex-direction: column; gap: 1rem;">
+                    <div style="background: var(--surface-secondary); padding: 0.95rem 1.1rem; border-radius: var(--radius-md);">
+                        <strong style="color: var(--primary); font-size: 0.85rem; text-transform: uppercase;">What This Feature Does</strong>
+                        <p id="fm-what" style="margin: 0.35rem 0 0; font-size: 0.94rem; color: var(--text-secondary);"></p>
+                    </div>
+
+                    <div>
+                        <strong style="color: var(--primary); font-size: 0.85rem; text-transform: uppercase;">Why It Is Useful</strong>
+                        <p id="fm-why" style="margin: 0.35rem 0 0; font-size: 0.94rem; color: var(--text-secondary);"></p>
+                    </div>
+
+                    <div>
+                        <strong style="color: var(--primary); font-size: 0.85rem; text-transform: uppercase;">How To Use It (Step by Step)</strong>
+                        <ol id="fm-steps" style="margin: 0.4rem 0 0; padding-left: 1.25rem; font-size: 0.92rem; color: var(--text-secondary); line-height: 1.65;"></ol>
+                    </div>
+
+                    <div style="background: var(--primary-light); border-left: 4px solid var(--primary); padding: 0.85rem 1rem; border-radius: var(--radius-sm);">
+                        <strong style="color: var(--primary); font-size: 0.82rem; text-transform: uppercase;">Practical Example</strong>
+                        <p id="fm-example" style="margin: 0.3rem 0 0; font-size: 0.9rem; color: var(--text-primary);"></p>
+                    </div>
+                </div>
+
+                <div style="display: flex; justify-content: space-between; align-items: center; gap: 0.75rem; flex-wrap: wrap; margin-top: 1.5rem; padding-top: 1rem; border-top: 1px solid var(--border);">
+                    <button type="button" class="btn btn-secondary" onclick="backToCapabilities()">⬅️ Back to Core Capabilities</button>
+                    <a id="fm-launch-btn" href="/features/isbn" class="btn btn-primary">🚀 Open Live Feature ➔</a>
+                </div>
             </div>
         </div>
 
@@ -513,6 +588,141 @@
         }
 
         document.addEventListener('DOMContentLoaded', updateThemeUI);
+
+        const FEATURE_DETAILS = {
+            isbn: {
+                icon: '🔍',
+                title: 'Instant ISBN Auto-Fetch',
+                badge: 'Open Library API',
+                what: 'Validates 10-digit or 13-digit ISBN numbers and fetches real book title, authors, publisher, publication year, category, and cover image directly from Open Library.',
+                why: 'Eliminates manual data entry errors and instantly builds rich, cover-accurate catalog entries in seconds.',
+                steps: [
+                    'Open the ISBN Auto-Fetch tool and type any 10 or 13-digit ISBN.',
+                    'Click "Fetch Book Details" to query the Open Library API.',
+                    'Preview the retrieved cover, title, author, publisher, and year.',
+                    'Click "Add to Library" to save the book into SQLite (or edit manually if offline).'
+                ],
+                example: 'Enter ISBN 9780132350884 to automatically retrieve "Clean Code" by Robert C. Martin (2008) along with its cover.',
+                url: '/features/isbn',
+                btnText: '🔍 Open ISBN Lookup Tool ➔'
+            },
+            reader: {
+                icon: '📖',
+                title: 'Built-in E-Book PDF Reader',
+                badge: 'Secure Digital Reading',
+                what: 'Provides a protected E-Books library where Admins upload PDF books stored outside public static access and authorized users read them directly in-browser.',
+                why: 'Protects digital holdings from unauthorized unauthenticated downloads while giving patrons page navigation, zoom, and fullscreen controls.',
+                steps: [
+                    'Open the E-Books section to view all available digital PDF titles.',
+                    'Click "Open Book" on any e-book card to launch the built-in reader.',
+                    'Use Previous/Next Page, Zoom In/Out, and Fullscreen toolbar controls.',
+                    'Admins can upload new PDFs directly from the E-Books page.'
+                ],
+                example: 'An Admin uploads a Python textbook PDF; students log in, click Open Book, zoom to 125%, and read page by page in fullscreen.',
+                url: '/ebooks',
+                btnText: '📖 Open E-Books Section ➔'
+            },
+            fines: {
+                icon: '⏱️',
+                title: 'Automated Fines & Due Dates',
+                badge: 'Policy & Overdue Engine',
+                what: 'Assigns due dates automatically on borrow, tracks overdue days dynamically against today\'s date, computes fines using the configured daily rate, and records settlements on return.',
+                why: 'Ensures transparent, error-free circulation tracking—students see live due dates and fines while books returned on time incur ₹0.00.',
+                steps: [
+                    'Borrow any available book to receive an automatic due date.',
+                    'Track active due dates, overdue days, and live fines in your dashboard.',
+                    'Return on time for zero fine, or settle overdue fines upon return.',
+                    'Admins can adjust the borrowing window and daily fine rate (e.g., ₹5 or ₹25/day).'
+                ],
+                example: 'A book borrowed with a 14-day window that is 3 days past due automatically displays 3d OVERDUE and calculates the exact fine.',
+                url: '/features/fines',
+                btnText: '⏱️ Open Fines & Due Dates ➔'
+            },
+            rbac: {
+                icon: '👥',
+                title: 'Role-Based Access Control',
+                badge: 'Backend Security Guards',
+                what: 'Enforces distinct permissions in Flask routes for Admin, Librarian, and Student roles—controlling book management, category deletion, user roles, circulation, and personal dashboards.',
+                why: 'Prevents unauthorized catalog edits, member PII exposure, or privilege escalation on public registration.',
+                steps: [
+                    'Inspect the live Role Permission Matrix for Admin, Librarian, and Student.',
+                    'Verify your active session role and enabled capabilities.',
+                    'Admins can promote/update user roles or delete unused categories.',
+                    'Unauthorized requests to protected routes are blocked in the Flask backend.'
+                ],
+                example: 'Students can browse, borrow, favorite, and view their own fines, while only Admins can delete categories or manage user roles.',
+                url: '/features/rbac',
+                btnText: '👥 Open Access Control Panel ➔'
+            },
+            analytics: {
+                icon: '📊',
+                title: 'Visual Analytics & Charts',
+                badge: 'Interactive Chart.js Insights',
+                what: 'Connects directly to SQLite to render interactive bar, pie, and line charts for category counts, inventory status, most borrowed books, monthly borrowing trends, and active members.',
+                why: 'Helps librarians and readers understand collection balance and borrowing demand in real time as records change.',
+                steps: [
+                    'Launch the Visual Analytics Dashboard.',
+                    'Review live KPI totals for Books, Available, Borrowed, Categories, and Active Members.',
+                    'Hover over charts to inspect exact counts across genres and months.',
+                    'Borrow or add a book and refresh to watch charts update automatically.'
+                ],
+                example: 'Issuing a book immediately updates the Available vs. Borrowed pie chart, Most Borrowed Books bar chart, and Monthly Borrowing Trends line chart.',
+                url: '/analytics',
+                btnText: '📊 Open Analytics Dashboard ➔'
+            },
+            receipts: {
+                icon: '🧾',
+                title: 'Printable QR Loan Receipts',
+                badge: 'Verifiable Digital Slips',
+                what: 'Generates a unique loan receipt with a secure opaque QR code reference, student name, book details, dates, Loan ID, PDF download, print view, and verification lookup.',
+                why: 'Provides tamper-evident borrowing proof without exposing passwords or sensitive personal data inside the QR code.',
+                steps: [
+                    'Borrow any book to generate a unique receipt reference (e.g., LIB-2026-0001).',
+                    'Open Printable QR Loan Receipts and click "View Receipt".',
+                    'Click "Print Receipt" or "Download PDF" for an official copy.',
+                    'Use "Verify QR Code" to validate authenticity against SQLite.'
+                ],
+                example: 'Scanning or entering receipt reference LIB-2026-0001-XXXX displays the verified borrower, book title, and due date.',
+                url: '/features/receipts',
+                btnText: '🧾 Open QR Loan Receipts ➔'
+            }
+        };
+
+        function openFeatureModal(key) {
+            const data = FEATURE_DETAILS[key];
+            if (!data) return;
+            document.getElementById('fm-icon').textContent = data.icon;
+            document.getElementById('fm-title').textContent = data.title;
+            document.getElementById('fm-badge').textContent = data.badge;
+            document.getElementById('fm-what').textContent = data.what;
+            document.getElementById('fm-why').textContent = data.why;
+            document.getElementById('fm-example').textContent = data.example;
+            const stepsEl = document.getElementById('fm-steps');
+            stepsEl.innerHTML = '';
+            data.steps.forEach(s => {
+                const li = document.createElement('li');
+                li.textContent = s;
+                stepsEl.appendChild(li);
+            });
+            const launch = document.getElementById('fm-launch-btn');
+            launch.href = data.url;
+            launch.textContent = data.btnText;
+            document.getElementById('featureModalBackdrop').classList.add('is-open');
+        }
+
+        function closeFeatureModal() {
+            document.getElementById('featureModalBackdrop').classList.remove('is-open');
+        }
+
+        function backToCapabilities() {
+            closeFeatureModal();
+            const sec = document.getElementById('core-capabilities');
+            if (sec) sec.scrollIntoView({ behavior: 'smooth' });
+        }
+
+        document.addEventListener('keydown', function(e) {
+            if (e.key === 'Escape') closeFeatureModal();
+        });
     </script>
 </body>
 </html>

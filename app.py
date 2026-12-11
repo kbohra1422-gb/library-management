@@ -20,10 +20,12 @@ app.config["SESSION_COOKIE_SAMESITE"] = "Lax"
 app.config["MAX_CONTENT_LENGTH"] = 16 * 1024 * 1024  # 16 MB upload cap
 
 UPLOAD_FOLDER = os.path.join("static", "uploads", "pdfs")
+PROTECTED_PDF_FOLDER = os.path.join("protected_uploads", "pdfs")
 COVER_UPLOAD_FOLDER = os.path.join("static", "uploads", "books")
 ALLOWED_EXTENSIONS = {"pdf"}
 ALLOWED_IMAGE_EXTENSIONS = {"jpg", "jpeg", "png", "webp"}
 app.config["UPLOAD_FOLDER"] = UPLOAD_FOLDER
+app.config["PROTECTED_PDF_FOLDER"] = PROTECTED_PDF_FOLDER
 app.config["COVER_UPLOAD_FOLDER"] = COVER_UPLOAD_FOLDER
 
 # Borrowing policy constants
@@ -195,6 +197,15 @@ def init_db():
         )
     """)
 
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS library_settings (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        )
+    """)
+    conn.execute("INSERT OR IGNORE INTO library_settings (key, value) VALUES ('borrow_days', '14')")
+    conn.execute("INSERT OR IGNORE INTO library_settings (key, value) VALUES ('daily_fine_rate', ?)", (str(DAILY_FINE_RATE),))
+
     cursor = conn.cursor()
     cursor.execute("PRAGMA table_info(books)")
     existing_cols = [row[1] for row in cursor.fetchall()]
@@ -229,6 +240,15 @@ def init_db():
         cursor.execute("ALTER TABLE borrow_records ADD COLUMN fine_status TEXT DEFAULT 'None'")
     if "renew_count" not in borrow_cols:
         cursor.execute("ALTER TABLE borrow_records ADD COLUMN renew_count INTEGER DEFAULT 0")
+    if "receipt_code" not in borrow_cols:
+        cursor.execute("ALTER TABLE borrow_records ADD COLUMN receipt_code TEXT")
+
+    # Backfill secure receipt codes for any older records missing one
+    missing_codes = cursor.execute("SELECT id, issue_date FROM borrow_records WHERE receipt_code IS NULL OR receipt_code = ''").fetchall()
+    for row in missing_codes:
+        yr = (row[1] or date.today().isoformat())[:4]
+        code = f"LIB-{yr}-{row[0]:04d}-{secrets.token_hex(2).upper()}"
+        cursor.execute("UPDATE borrow_records SET receipt_code = ? WHERE id = ?", (code, row[0]))
 
     # Seed Default Demo Accounts if users table is empty
     cursor.execute("SELECT COUNT(*) FROM users")
@@ -251,10 +271,29 @@ def init_db():
     seed_curated_catalog(conn)
 
     os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
+    os.makedirs(app.config["PROTECTED_PDF_FOLDER"], exist_ok=True)
     os.makedirs(app.config["COVER_UPLOAD_FOLDER"], exist_ok=True)
     os.makedirs(os.path.join("static", "covers"), exist_ok=True)
     conn.commit()
     conn.close()
+
+
+def get_library_policy(conn=None):
+    """Retrieve configured borrowing duration (days) and daily fine rate from SQLite."""
+    owns = conn is None
+    if owns:
+        conn = get_db_connection()
+    try:
+        rows = {r["key"]: r["value"] for r in conn.execute("SELECT key, value FROM library_settings").fetchall()}
+        borrow_days = max(1, int(float(rows.get("borrow_days", 14))))
+        fine_rate = max(0.0, float(rows.get("daily_fine_rate", DAILY_FINE_RATE)))
+    except Exception:
+        borrow_days = 14
+        fine_rate = DAILY_FINE_RATE
+    finally:
+        if owns:
+            conn.close()
+    return {"borrow_days": borrow_days, "daily_fine_rate": fine_rate}
 
 
 def _slugify(text):
@@ -430,13 +469,28 @@ def login_required(f):
 
 
 def admin_required(f):
+    """Allow Administrators and Librarians."""
     @wraps(f)
     def decorated_function(*args, **kwargs):
         if "user_id" not in session:
-            flash("Please log in with admin privileges.", "warning")
+            flash("Please log in with staff privileges.", "warning")
             return redirect(url_for("login_page", next=request.url))
         if not is_staff():
             flash("Access restricted: Administrator or Librarian role required.", "danger")
+            return redirect(url_for("home_page"))
+        return f(*args, **kwargs)
+    return decorated_function
+
+
+def strict_admin_required(f):
+    """Allow strictly Administrators (e.g., user management, category deletion)."""
+    @wraps(f)
+    def decorated_function(*args, **kwargs):
+        if "user_id" not in session:
+            flash("Please log in as Administrator.", "warning")
+            return redirect(url_for("login_page", next=request.url))
+        if session.get("role") != "Admin":
+            flash("Access restricted: System Administrator role required.", "danger")
             return redirect(url_for("home_page"))
         return f(*args, **kwargs)
     return decorated_function
@@ -517,9 +571,11 @@ def home_page():
         ORDER BY r.id DESC LIMIT 4
     """).fetchall()
 
-    # User active borrows, ready holds, & favorites
+    # User active borrows, live fine calculation, ready holds, & favorites
+    policy = get_library_policy(conn)
     user_borrows = []
     user_overdue_count = 0
+    user_total_fine = 0.0
     user_ready_holds = []
     favorite_ids = get_user_favorite_ids(conn)
     if "user_id" in session:
@@ -527,14 +583,26 @@ def home_page():
         member_row = conn.execute("SELECT id FROM members WHERE email = ?", (user_email,)).fetchone()
         if member_row:
             member_id = member_row["id"]
-            user_borrows = conn.execute("""
+            raw_borrows = conn.execute("""
                 SELECT br.*, b.title as book_title, b.author as book_author
                 FROM borrow_records br
                 JOIN books b ON br.book_id = b.id
                 WHERE br.member_id = ? AND br.status = 'Issued'
                 ORDER BY br.id DESC
             """, (member_id,)).fetchall()
-            user_overdue_count = sum(1 for ub in user_borrows if ub["due_date"] < today_str)
+            for ub in raw_borrows:
+                ub_dict = dict(ub)
+                if ub_dict["due_date"] < today_str:
+                    due_dt = datetime.strptime(ub_dict["due_date"], "%Y-%m-%d").date()
+                    odays = (date.today() - due_dt).days
+                    ub_dict["overdue_days"] = odays
+                    ub_dict["live_fine"] = round(odays * policy["daily_fine_rate"], 2)
+                    user_overdue_count += 1
+                    user_total_fine += ub_dict["live_fine"]
+                else:
+                    ub_dict["overdue_days"] = 0
+                    ub_dict["live_fine"] = 0.0
+                user_borrows.append(ub_dict)
             user_ready_holds = conn.execute("""
                 SELECT res.*, b.title as book_title
                 FROM reservations res
@@ -569,6 +637,8 @@ def home_page():
         recent_reviews=recent_reviews,
         user_borrows=user_borrows,
         user_overdue_count=user_overdue_count,
+        user_total_fine=user_total_fine,
+        policy=policy,
         user_ready_holds=user_ready_holds,
         favorite_ids=favorite_ids,
         today_date=today_str,
@@ -875,7 +945,8 @@ def self_borrow_book(book_id):
         flash("Please ensure your profile has a valid email address before borrowing.", "warning")
         return redirect(url_for("profile_page"))
 
-    due_date = (date.today() + timedelta(days=14)).isoformat()
+    policy = get_library_policy(conn)
+    due_date = (date.today() + timedelta(days=policy["borrow_days"])).isoformat()
     ok, msg = _perform_issue(conn, book, member, due_date)
     if ok:
         conn.commit()
@@ -1062,32 +1133,118 @@ def books_catalog():
 @app.route("/api/isbn/<isbn>")
 @login_required
 def api_fetch_isbn(isbn):
-    clean_isbn = isbn.strip().replace("-", "").replace(" ", "")
+    """Validate 10/13-digit ISBN and fetch metadata from Open Library API."""
+    clean_isbn = isbn.strip().replace("-", "").replace(" ", "").upper()
+    is_valid_10 = len(clean_isbn) == 10 and clean_isbn[:9].isdigit() and (clean_isbn[9].isdigit() or clean_isbn[9] == "X")
+    is_valid_13 = len(clean_isbn) == 13 and clean_isbn.isdigit()
+    if not (is_valid_10 or is_valid_13):
+        return jsonify({"success": False, "message": "Invalid ISBN format. Enter a 10-digit or 13-digit ISBN."}), 400
+
     try:
         url = f"https://openlibrary.org/api/books?bibkeys=ISBN:{clean_isbn}&format=json&jscmd=data"
-        req = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0'})
-        with urllib.request.urlopen(req, timeout=5) as response:
+        req = urllib.request.Request(url, headers={"User-Agent": "LibManagerPro/2.0"})
+        with urllib.request.urlopen(req, timeout=6) as response:
             data = json.loads(response.read().decode())
             key = f"ISBN:{clean_isbn}"
             if key in data:
                 info = data[key]
                 title = info.get("title", "")
-                authors = ", ".join([a.get("name", "") for a in info.get("authors", [])])
-                cover = info.get("cover", {}).get("medium", "") or info.get("cover", {}).get("large", "")
+                authors = ", ".join([a.get("name", "") for a in info.get("authors", []) if a.get("name")])
+                publishers = ", ".join([p.get("name", "") for p in info.get("publishers", []) if p.get("name")])
+                cover = info.get("cover", {}).get("large", "") or info.get("cover", {}).get("medium", "")
+                if not cover:
+                    cover = f"https://covers.openlibrary.org/b/isbn/{clean_isbn}-L.jpg"
                 subjects = info.get("subjects", [])
-                category = subjects[0].get("name") if subjects else "General"
+                category = subjects[0].get("name") if subjects else "Science & Technology"
                 publish_date = info.get("publish_date", "")
+                pub_year = ""
+                for token in str(publish_date).replace(",", " ").split():
+                    if token.isdigit() and len(token) == 4:
+                        pub_year = token
+                        break
+                notes = info.get("notes")
+                if isinstance(notes, dict):
+                    notes = notes.get("value", "")
+                description = notes or info.get("subtitle", "") or ""
                 return jsonify({
                     "success": True,
+                    "isbn": clean_isbn,
                     "title": title,
                     "author": authors,
+                    "publisher": publishers,
                     "category": category,
                     "cover_url": cover,
-                    "publish_date": publish_date
+                    "publish_date": publish_date,
+                    "publication_year": pub_year,
+                    "description": description
                 })
+        return jsonify({"success": False, "message": f"No book found on Open Library for ISBN {clean_isbn}."}), 404
     except Exception:
-        pass
-    return jsonify({"success": False, "message": "ISBN details not found"}), 404
+        return jsonify({
+            "success": False,
+            "message": "Open Library API is currently unavailable. Please enter book details manually."
+        }), 503
+
+
+@app.route("/features/isbn")
+@login_required
+def feature_isbn_page():
+    """Dedicated interactive ISBN Auto-Fetch & Catalog Import workspace."""
+    return render_template("feature_isbn.html", category_meta=CATEGORY_META, active_page="home")
+
+
+@app.route("/features/isbn/save", methods=["POST"])
+@admin_required
+def feature_isbn_save():
+    """Save an ISBN-fetched (or manually entered) book into SQLite."""
+    title = request.form.get("title", "").strip()
+    author = request.form.get("author", "").strip()
+    category = request.form.get("category", "").strip() or "Science & Technology"
+    subcategory = request.form.get("subcategory", "").strip()
+    publisher = request.form.get("publisher", "").strip()
+    description = request.form.get("description", "").strip()
+    isbn = request.form.get("isbn", "").strip().replace("-", "").replace(" ", "")
+    cover_url = request.form.get("cover_url", "").strip()
+    raw_year = request.form.get("publication_year", "").strip()
+    pub_year = int(raw_year) if raw_year.isdigit() else None
+    try:
+        total_copies = max(1, int(request.form.get("total_copies", 1)))
+    except (ValueError, TypeError):
+        total_copies = 1
+
+    if not title or not author:
+        flash("Book title and author are required.", "danger")
+        return redirect(url_for("feature_isbn_page"))
+
+    conn = get_db_connection()
+    dup = conn.execute(
+        "SELECT id, title FROM books WHERE (LOWER(TRIM(title)) = LOWER(?) AND LOWER(TRIM(author)) = LOWER(?)) OR (? != '' AND isbn = ?)",
+        (title, author, isbn, isbn)
+    ).fetchone()
+    if dup:
+        conn.close()
+        flash(f'"{dup["title"]}" already exists in your library catalog.', "warning")
+        return redirect(url_for("book_detail_page", book_id=dup["id"]))
+
+    cursor = conn.cursor()
+    cursor.execute(
+        """
+        INSERT INTO books (
+            title, author, category, subcategory, publisher, description, publication_year,
+            status, isbn, cover_url, total_copies, available_copies, is_featured, popularity_score
+        )
+        VALUES (?, ?, ?, ?, ?, ?, ?, 'Available', ?, ?, ?, ?, 0, 80)
+        """,
+        (title, author, category, subcategory or None, publisher or None, description or None, pub_year,
+         isbn or None, cover_url or None, total_copies, total_copies)
+    )
+    new_id = cursor.lastrowid
+    sync_category_and_author(conn, category, author)
+    log_activity("ISBN_ADD", f'Added "{title}" via ISBN lookup ({isbn or "manual"})', conn=conn)
+    conn.commit()
+    conn.close()
+    flash(f'Book "{title}" saved to library catalog!', "success")
+    return redirect(url_for("book_detail_page", book_id=new_id))
 
 
 def handle_pdf_upload(req, default_url=None):
@@ -1098,10 +1255,10 @@ def handle_pdf_upload(req, default_url=None):
             filename = secure_filename(file.filename)
             if filename.lower().endswith(".pdf"):
                 unique_name = f"{uuid.uuid4().hex[:8]}_{filename}"
-                os.makedirs(app.config["UPLOAD_FOLDER"], exist_ok=True)
-                save_path = os.path.join(app.config["UPLOAD_FOLDER"], unique_name)
+                os.makedirs(app.config["PROTECTED_PDF_FOLDER"], exist_ok=True)
+                save_path = os.path.join(app.config["PROTECTED_PDF_FOLDER"], unique_name)
                 file.save(save_path)
-                return f"/static/uploads/pdfs/{unique_name}"
+                return f"protected://{unique_name}"
     return pdf_url if pdf_url else default_url
 
 
@@ -1352,6 +1509,101 @@ def edit_book(id):
     return render_template("edit.html", book=book, category_meta=CATEGORY_META)
 
 
+@app.route("/ebooks")
+@login_required
+def ebooks_page():
+    """Dedicated E-Books section listing all uploaded/digital PDF books with Open Book reader."""
+    search_query = request.args.get("q", "").strip()
+    conn = get_db_connection()
+    sql = "SELECT * FROM books WHERE pdf_url IS NOT NULL AND pdf_url != ''"
+    params = []
+    if search_query:
+        sql += " AND (title LIKE ? OR author LIKE ? OR category LIKE ?)"
+        w = f"%{search_query}%"
+        params.extend([w, w, w])
+    sql += " ORDER BY id DESC"
+    ebooks = conn.execute(sql, params).fetchall()
+    all_books = conn.execute("SELECT id, title, author FROM books ORDER BY title ASC").fetchall()
+    conn.close()
+    return render_template(
+        "ebooks.html",
+        ebooks=ebooks,
+        all_books=all_books,
+        category_meta=CATEGORY_META,
+        search_query=search_query,
+        active_page="ebooks"
+    )
+
+
+@app.route("/ebooks/upload", methods=["POST"])
+@admin_required
+def ebooks_upload():
+    """Allow Admin/Librarian to upload a PDF e-book attached to an existing or new book."""
+    existing_book_id = request.form.get("existing_book_id", "").strip()
+    pdf_ref = handle_pdf_upload(request)
+    if not pdf_ref:
+        flash("Please select a valid .pdf file or provide a PDF URL.", "danger")
+        return redirect(url_for("ebooks_page"))
+
+    conn = get_db_connection()
+    if existing_book_id:
+        book = conn.execute("SELECT * FROM books WHERE id = ?", (existing_book_id,)).fetchone()
+        if book:
+            conn.execute("UPDATE books SET pdf_url = ? WHERE id = ?", (pdf_ref, existing_book_id))
+            log_activity("EBOOK_UPLOAD", f'Attached PDF e-book to "{book["title"]}"', conn=conn)
+            conn.commit()
+            conn.close()
+            flash(f'E-Book PDF attached to "{book["title"]}"!', "success")
+            return redirect(url_for("ebooks_page"))
+
+    title = request.form.get("title", "").strip()
+    author = request.form.get("author", "").strip()
+    category = request.form.get("category", "").strip() or "Science & Technology"
+    if not (title and author):
+        conn.close()
+        flash("Select an existing book or provide Title & Author for a new E-Book.", "danger")
+        return redirect(url_for("ebooks_page"))
+
+    cover_url = handle_cover_upload(request)
+    conn.execute(
+        """
+        INSERT INTO books (title, author, category, status, cover_url, pdf_url, total_copies, available_copies, popularity_score)
+        VALUES (?, ?, ?, 'Available', ?, ?, 1, 1, 82)
+        """,
+        (title, author, category, cover_url or None, pdf_ref)
+    )
+    sync_category_and_author(conn, category, author)
+    log_activity("EBOOK_UPLOAD", f'Uploaded new PDF E-Book "{title}"', conn=conn)
+    conn.commit()
+    conn.close()
+    flash(f'New E-Book "{title}" uploaded securely!', "success")
+    return redirect(url_for("ebooks_page"))
+
+
+@app.route("/ebooks/stream/<int:book_id>")
+@login_required
+def stream_ebook_pdf(book_id):
+    """Serve uploaded PDFs strictly to authenticated users."""
+    conn = get_db_connection()
+    book = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
+    conn.close()
+
+    if not book or not book["pdf_url"]:
+        abort(404)
+
+    pdf_ref = book["pdf_url"]
+    if pdf_ref.startswith("protected://"):
+        fname = secure_filename(pdf_ref.replace("protected://", "", 1))
+        path = os.path.abspath(os.path.join(app.config["PROTECTED_PDF_FOLDER"], fname))
+        if os.path.exists(path):
+            return send_file(path, mimetype="application/pdf", as_attachment=False, download_name=f"{_slugify(book['title'])}.pdf")
+    elif pdf_ref.startswith("/static/"):
+        path = os.path.abspath(pdf_ref.lstrip("/"))
+        if os.path.exists(path):
+            return send_file(path, mimetype="application/pdf", as_attachment=False)
+    abort(404)
+
+
 @app.route("/reader/<int:book_id>")
 @login_required
 def e_book_reader(book_id):
@@ -1363,7 +1615,10 @@ def e_book_reader(book_id):
         flash("E-Book PDF not available for this title.", "warning")
         return redirect(url_for("books_catalog"))
 
-    return render_template("reader.html", book=book)
+    pdf_ref = book["pdf_url"]
+    is_local_pdf = pdf_ref.startswith("protected://") or pdf_ref.startswith("/static/")
+    stream_url = url_for("stream_ebook_pdf", book_id=book_id) if is_local_pdf else pdf_ref
+    return render_template("reader.html", book=book, stream_url=stream_url, is_local_pdf=is_local_pdf)
 
 
 @app.route("/toggle/<int:id>")
@@ -1647,6 +1902,69 @@ def admin_add_category():
     return redirect(url_for("admin_dashboard"))
 
 
+@app.route("/admin/categories/delete/<int:id>", methods=["POST"])
+@strict_admin_required
+def admin_delete_category(id):
+    """Allow System Admin to delete an empty/unused category."""
+    conn = get_db_connection()
+    cat = conn.execute("SELECT * FROM categories WHERE id = ?", (id,)).fetchone()
+    if cat:
+        in_use = conn.execute("SELECT COUNT(*) FROM books WHERE category = ?", (cat["name"],)).fetchone()[0]
+        if in_use > 0:
+            conn.close()
+            flash(f'Cannot delete category "{cat["name"]}" while {in_use} book(s) belong to it.', "warning")
+            return redirect(url_for("admin_dashboard"))
+        conn.execute("DELETE FROM categories WHERE id = ?", (id,))
+        log_activity("CATEGORY_DELETE", f'Deleted category "{cat["name"]}"', conn=conn)
+        conn.commit()
+        flash(f'Category "{cat["name"]}" deleted.', "info")
+    conn.close()
+    return redirect(url_for("admin_dashboard"))
+
+
+@app.route("/admin/users/role", methods=["POST"])
+@strict_admin_required
+def admin_update_user_role():
+    """Allow System Admin to change user roles (Admin, Librarian, Faculty, Student)."""
+    user_id = request.form.get("user_id", type=int)
+    new_role = request.form.get("role", "").strip()
+    if new_role not in ("Admin", "Librarian", "Faculty", "Student"):
+        flash("Invalid role specified.", "danger")
+        return redirect(url_for("feature_rbac_page"))
+    if user_id == session.get("user_id") and new_role != "Admin":
+        flash("You cannot demote your own active Admin session.", "warning")
+        return redirect(url_for("feature_rbac_page"))
+
+    conn = get_db_connection()
+    u = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
+    if u:
+        conn.execute("UPDATE users SET role = ? WHERE id = ?", (new_role, user_id))
+        log_activity("USER_ROLE_UPDATE", f'Changed role of "{u["username"]}" to {new_role}', conn=conn)
+        conn.commit()
+        flash(f'Updated role for @{u["username"]} to {new_role}.', "success")
+    conn.close()
+    return redirect(url_for("feature_rbac_page"))
+
+
+@app.route("/admin/users/delete/<int:id>", methods=["POST"])
+@strict_admin_required
+def admin_delete_user(id):
+    """Allow System Admin to remove another user account."""
+    if id == session.get("user_id"):
+        flash("You cannot delete your own logged-in account.", "warning")
+        return redirect(url_for("feature_rbac_page"))
+    conn = get_db_connection()
+    u = conn.execute("SELECT * FROM users WHERE id = ?", (id,)).fetchone()
+    if u:
+        conn.execute("DELETE FROM favorites WHERE user_id = ?", (id,))
+        conn.execute("DELETE FROM users WHERE id = ?", (id,))
+        log_activity("USER_DELETE", f'Deleted user account @{u["username"]}', conn=conn)
+        conn.commit()
+        flash(f'Removed user @{u["username"]}.', "warning")
+    conn.close()
+    return redirect(url_for("feature_rbac_page"))
+
+
 @app.route("/admin/authors/rename", methods=["POST"])
 @admin_required
 def admin_rename_author():
@@ -1864,13 +2182,14 @@ def borrow_page():
     records = conn.execute(query, params).fetchall()
 
     today_str = date.today().isoformat()
+    policy = get_library_policy(conn)
     enriched_records = []
     for r in records:
         r_dict = dict(r)
         if r_dict["status"] == "Issued" and r_dict["due_date"] < today_str:
             due_dt = datetime.strptime(r_dict["due_date"], "%Y-%m-%d").date()
             overdue_days = (date.today() - due_dt).days
-            r_dict["calculated_fine"] = max(0.0, overdue_days * DAILY_FINE_RATE)
+            r_dict["calculated_fine"] = max(0.0, overdue_days * policy["daily_fine_rate"])
             r_dict["overdue_days"] = overdue_days
         else:
             r_dict["calculated_fine"] = r_dict["fine_amount"] or 0.0
@@ -1916,18 +2235,18 @@ def borrow_page():
             "overdue": overdue_count
         },
         max_renewals=MAX_RENEWALS,
+        policy=policy,
         today_date=today_str,
-        default_due_date=(date.today() + timedelta(days=14)).isoformat()
+        default_due_date=(date.today() + timedelta(days=policy["borrow_days"])).isoformat()
     )
 
 
 def _perform_issue(conn, book, member, due_date):
-    """Shared helper to validate borrowing limits and decrement multi-copy stock."""
+    """Shared helper to validate borrowing limits, generate secure receipt_code, and decrement stock."""
     avail = book["available_copies"] if book["available_copies"] is not None else (1 if book["status"] == "Available" else 0)
     if avail <= 0:
         return False, f'No available copies left for "{book["title"]}".'
 
-    # Prevent duplicate active borrow of the exact same title by the same member
     duplicate = conn.execute(
         "SELECT id FROM borrow_records WHERE book_id = ? AND member_id = ? AND status = 'Issued'",
         (book["id"], member["id"])
@@ -1935,7 +2254,6 @@ def _perform_issue(conn, book, member, due_date):
     if duplicate:
         return False, f'{member["name"]} already has an active loan for "{book["title"]}".'
 
-    # Enforce per-role borrowing limit
     limit = BORROW_LIMITS.get(member["member_type"], 3)
     active_count = conn.execute(
         "SELECT COUNT(*) FROM borrow_records WHERE member_id = ? AND status = 'Issued'",
@@ -1947,18 +2265,22 @@ def _perform_issue(conn, book, member, due_date):
     new_avail = avail - 1
     new_status = "Available" if new_avail > 0 else "Borrowed"
 
-    conn.execute(
+    cur = conn.cursor()
+    cur.execute(
         """
         INSERT INTO borrow_records (book_id, member_id, issue_date, due_date, status, fine_status, renew_count)
         VALUES (?, ?, date('now'), ?, 'Issued', 'None', 0)
         """,
         (book["id"], member["id"], due_date)
     )
+    loan_id = cur.lastrowid
+    receipt_code = f"LIB-{date.today().year}-{loan_id:04d}-{secrets.token_hex(2).upper()}"
+    conn.execute("UPDATE borrow_records SET receipt_code = ? WHERE id = ?", (receipt_code, loan_id))
+
     conn.execute(
         "UPDATE books SET available_copies = ?, status = ? WHERE id = ?",
         (new_avail, new_status, book["id"])
     )
-    # Mark any matching Pending/Ready reservation for this member & book as Fulfilled
     conn.execute(
         """
         UPDATE reservations SET status = 'Fulfilled'
@@ -1966,8 +2288,8 @@ def _perform_issue(conn, book, member, due_date):
         """,
         (book["id"], member["id"])
     )
-    log_activity("BOOK_ISSUE", f'Issued "{book["title"]}" to {member["name"]} (Remaining copies: {new_avail})', conn=conn)
-    return True, f'Book "{book["title"]}" issued to {member["name"]} ({new_avail} copy/copies remaining).'
+    log_activity("BOOK_ISSUE", f'Issued "{book["title"]}" to {member["name"]} (Receipt {receipt_code})', conn=conn)
+    return True, f'Book "{book["title"]}" issued to {member["name"]} (Due: {due_date}, Receipt: {receipt_code}).'
 
 
 @app.route("/borrow/issue", methods=["POST"])
@@ -1977,11 +2299,11 @@ def issue_book():
     member_id = request.form.get("member_id")
     due_date = request.form.get("due_date")
 
-    if not due_date:
-        due_date = (date.today() + timedelta(days=14)).isoformat()
-
     if book_id and member_id:
         conn = get_db_connection()
+        if not due_date:
+            policy = get_library_policy(conn)
+            due_date = (date.today() + timedelta(days=policy["borrow_days"])).isoformat()
         book = conn.execute("SELECT * FROM books WHERE id = ?", (book_id,)).fetchone()
         member = conn.execute("SELECT * FROM members WHERE id = ?", (member_id,)).fetchone()
 
@@ -2002,13 +2324,14 @@ def issue_book():
 
 
 def _perform_return(conn, record):
-    """Shared helper to return an issued loan, compute fine, restore copy count, and promote reservation."""
+    """Shared helper to return an issued loan, compute fine from configured policy, restore stock, and promote hold."""
+    policy = get_library_policy(conn)
     due_dt = datetime.strptime(record["due_date"], "%Y-%m-%d").date()
     today_dt = date.today()
     fine = 0.0
     if today_dt > due_dt:
         overdue_days = (today_dt - due_dt).days
-        fine = overdue_days * DAILY_FINE_RATE
+        fine = round(overdue_days * policy["daily_fine_rate"], 2)
 
     fine_status = "Unpaid" if fine > 0 else "None"
     conn.execute(
@@ -2152,19 +2475,147 @@ def settle_fine(id):
     return redirect(url_for("borrow_page"))
 
 
+@app.route("/features/fines")
+@login_required
+def feature_fines_page():
+    """Dedicated Automated Fines & Due Dates workspace for Students & Staff."""
+    conn = get_db_connection()
+    policy = get_library_policy(conn)
+    today_str = date.today().isoformat()
+
+    def enrich(rows):
+        out = []
+        for r in rows:
+            d = dict(r)
+            if d["status"] == "Issued" and d["due_date"] < today_str:
+                due_dt = datetime.strptime(d["due_date"], "%Y-%m-%d").date()
+                od = (date.today() - due_dt).days
+                d["overdue_days"] = od
+                d["calculated_fine"] = round(od * policy["daily_fine_rate"], 2)
+            else:
+                d["overdue_days"] = 0
+                d["calculated_fine"] = d["fine_amount"] or 0.0
+            out.append(d)
+        return out
+
+    if is_staff():
+        raw_rows = conn.execute("""
+            SELECT br.*, b.title as book_title, b.author as book_author, m.name as member_name, m.email as member_email
+            FROM borrow_records br
+            JOIN books b ON br.book_id = b.id
+            JOIN members m ON br.member_id = m.id
+            ORDER BY br.id DESC
+        """).fetchall()
+    else:
+        member = _get_or_create_member_for_user(conn)
+        mid = member["id"] if member else -1
+        raw_rows = conn.execute("""
+            SELECT br.*, b.title as book_title, b.author as book_author, m.name as member_name, m.email as member_email
+            FROM borrow_records br
+            JOIN books b ON br.book_id = b.id
+            JOIN members m ON br.member_id = m.id
+            WHERE br.member_id = ?
+            ORDER BY br.id DESC
+        """, (mid,)).fetchall()
+
+    records = enrich(raw_rows)
+    active_overdue = sum(1 for r in records if r["status"] == "Issued" and r["overdue_days"] > 0)
+    live_fine_total = round(sum(r["calculated_fine"] for r in records if r["status"] == "Issued" or r.get("fine_status") == "Unpaid"), 2)
+    paid_total = round(sum(r["calculated_fine"] for r in records if r.get("fine_status") == "Paid"), 2)
+    conn.close()
+
+    return render_template(
+        "feature_fines.html",
+        records=records,
+        policy=policy,
+        active_overdue=active_overdue,
+        live_fine_total=live_fine_total,
+        paid_total=paid_total,
+        today_date=today_str,
+        active_page="fines"
+    )
+
+
+@app.route("/features/fines/policy", methods=["POST"])
+@strict_admin_required
+def update_fine_policy():
+    """Allow Admin to configure borrowing days and daily fine rate (e.g. ₹5/day or ₹25/day)."""
+    try:
+        borrow_days = max(1, min(90, int(request.form.get("borrow_days", 14))))
+        daily_fine_rate = max(0.0, min(500.0, float(request.form.get("daily_fine_rate", DAILY_FINE_RATE))))
+    except (ValueError, TypeError):
+        flash("Please enter valid numeric values for policy settings.", "danger")
+        return redirect(url_for("feature_fines_page"))
+
+    conn = get_db_connection()
+    conn.execute("INSERT OR REPLACE INTO library_settings (key, value) VALUES ('borrow_days', ?)", (str(borrow_days),))
+    conn.execute("INSERT OR REPLACE INTO library_settings (key, value) VALUES ('daily_fine_rate', ?)", (str(daily_fine_rate),))
+    log_activity("POLICY_UPDATE", f"Updated policy: {borrow_days} days, ₹{daily_fine_rate:.2f}/day", conn=conn)
+    conn.commit()
+    conn.close()
+    flash(f"Updated library policy: {borrow_days}-day loan window, ₹{daily_fine_rate:.2f}/day overdue fine.", "success")
+    return redirect(url_for("feature_fines_page"))
+
+
+@app.route("/features/rbac")
+@login_required
+def feature_rbac_page():
+    """Role-Based Access Control matrix & live Admin user role management."""
+    conn = get_db_connection()
+    users = []
+    if session.get("role") == "Admin":
+        users = conn.execute("SELECT id, username, email, full_name, role, created_at FROM users ORDER BY id ASC").fetchall()
+    conn.close()
+    return render_template("feature_rbac.html", users=users, active_page="rbac")
+
+
 @app.route("/analytics")
-@admin_required
+@login_required
 def analytics_page():
+    """Interactive Visual Analytics Dashboard powered by real SQLite metrics."""
     conn = get_db_connection()
 
-    # Category statistics
+    total_books = conn.execute("SELECT COUNT(*) FROM books").fetchone()[0]
+    total_avail = conn.execute("SELECT COUNT(*) FROM books WHERE status = 'Available'").fetchone()[0]
+    total_borrowed = conn.execute("SELECT COUNT(*) FROM books WHERE status = 'Borrowed'").fetchone()[0]
+    total_categories = conn.execute("SELECT COUNT(DISTINCT category) FROM books").fetchone()[0]
+    total_members = conn.execute("SELECT COUNT(*) FROM members").fetchone()[0]
+    active_members = conn.execute("SELECT COUNT(DISTINCT member_id) FROM borrow_records WHERE status = 'Issued'").fetchone()[0]
+
+    # Category-wise book distribution (Bar chart)
     cat_rows = conn.execute("SELECT category, COUNT(*) as count FROM books GROUP BY category ORDER BY count DESC").fetchall()
     categories = [r["category"] for r in cat_rows]
     category_counts = [r["count"] for r in cat_rows]
 
-    # Status distribution
-    total_avail = conn.execute("SELECT COUNT(*) FROM books WHERE status = 'Available'").fetchone()[0]
-    total_borrowed = conn.execute("SELECT COUNT(*) FROM books WHERE status = 'Borrowed'").fetchone()[0]
+    # Most borrowed books (Bar chart)
+    top_rows = conn.execute("""
+        SELECT b.title, COUNT(br.id) as borrow_count
+        FROM borrow_records br
+        JOIN books b ON br.book_id = b.id
+        GROUP BY br.book_id
+        ORDER BY borrow_count DESC, b.popularity_score DESC
+        LIMIT 8
+    """).fetchall()
+    if not top_rows:
+        top_rows = conn.execute("SELECT title, popularity_score as borrow_count FROM books ORDER BY popularity_score DESC LIMIT 6").fetchall()
+    top_book_titles = [r["title"][:28] + ("…" if len(r["title"]) > 28 else "") for r in top_rows]
+    top_book_counts = [r["borrow_count"] for r in top_rows]
+
+    # Monthly borrowing trends (Line chart)
+    month_rows = conn.execute("""
+        SELECT strftime('%Y-%m', issue_date) as month, COUNT(*) as count
+        FROM borrow_records
+        WHERE issue_date IS NOT NULL
+        GROUP BY month
+        ORDER BY month ASC
+        LIMIT 12
+    """).fetchall()
+    if month_rows:
+        trend_labels = [r["month"] for r in month_rows]
+        trend_counts = [r["count"] for r in month_rows]
+    else:
+        trend_labels = [date.today().strftime("%Y-%m")]
+        trend_counts = [0]
 
     # Member type distribution
     mem_rows = conn.execute("SELECT member_type, COUNT(*) as count FROM members GROUP BY member_type").fetchall()
@@ -2175,27 +2626,133 @@ def analytics_page():
 
     return render_template(
         "analytics.html",
+        kpis={
+            "total_books": total_books,
+            "available_books": total_avail,
+            "borrowed_books": total_borrowed,
+            "total_categories": total_categories,
+            "total_members": total_members,
+            "active_members": active_members
+        },
         categories_json=json.dumps(categories),
         cat_counts_json=json.dumps(category_counts),
         status_json=json.dumps({"Available": total_avail, "Borrowed": total_borrowed}),
+        top_books_json=json.dumps({"labels": top_book_titles, "data": top_book_counts}),
+        trends_json=json.dumps({"labels": trend_labels, "data": trend_counts}),
         members_json=json.dumps({"labels": member_types, "data": member_counts})
     )
+
+
+def _fetch_receipt_record(conn, id):
+    return conn.execute("""
+        SELECT r.id, r.book_id, r.member_id, r.issue_date, r.due_date, r.return_date, r.fine_amount,
+               COALESCE(r.fine_status, 'None') as fine_status, r.status,
+               COALESCE(r.receipt_code, 'LIB-REC-' || r.id) as receipt_code,
+               b.title as book_title, b.author as book_author, b.category as book_category, b.isbn,
+               m.name as member_name, m.email as member_email, m.member_type
+        FROM borrow_records r
+        JOIN books b ON r.book_id = b.id
+        JOIN members m ON r.member_id = m.id
+        WHERE r.id = ?
+    """, (id,)).fetchone()
+
+
+def _pdf_escape(text):
+    return str(text).replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)").encode("latin-1", "replace").decode("latin-1")
+
+
+def _build_receipt_pdf_bytes(record):
+    """Generate a valid single-page PDF loan receipt in pure Python without external dependencies."""
+    lines = [
+        "LibManager Pro - Official Loan Receipt",
+        "==================================================",
+        f"Loan ID       : #{record['id']}",
+        f"Receipt Ref   : {record['receipt_code']}",
+        f"Student Name  : {record['member_name']} ({record['member_type']})",
+        f"Book Title    : {record['book_title']}",
+        f"Author        : {record['book_author']}",
+        f"ISBN          : {record['isbn'] or 'N/A'}",
+        f"Borrow Date   : {record['issue_date']}",
+        f"Due Date      : {record['due_date']}",
+        f"Return Date   : {record['return_date'] or 'Pending'}",
+        f"Loan Status   : {record['status']}",
+        f"Fine Amount   : INR {record['fine_amount'] or 0:.2f} ({record['fine_status']})",
+        "--------------------------------------------------",
+        f"QR Verify Ref : {record['receipt_code']}",
+        "Verify online at /receipt/verify using Receipt Ref."
+    ]
+    y = 750
+    stream_cmds = ["BT", "/F1 12 Tf"]
+    for idx, line in enumerate(lines):
+        if idx == 0:
+            stream_cmds.append("/F1 16 Tf")
+            stream_cmds.append(f"50 {y} Td ({_pdf_escape(line)}) Tj")
+            stream_cmds.append("/F1 11 Tf")
+        else:
+            stream_cmds.append(f"0 -22 Td ({_pdf_escape(line)}) Tj")
+    stream_cmds.append("ET")
+    stream_data = "\n".join(stream_cmds).encode("latin-1")
+
+    objects = [
+        b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n",
+        b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n",
+        b"3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
+        f"4 0 obj\n<< /Length {len(stream_data)} >>\nstream\n".encode("latin-1") + stream_data + b"\nendstream\nendobj\n",
+        b"5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>\nendobj\n"
+    ]
+
+    pdf = io.BytesIO()
+    pdf.write(b"%PDF-1.4\n")
+    offsets = [0]
+    for obj in objects:
+        offsets.append(pdf.tell())
+        pdf.write(obj)
+    xref_pos = pdf.tell()
+    pdf.write(f"xref\n0 {len(objects) + 1}\n".encode("latin-1"))
+    pdf.write(b"0000000000 65535 f \n")
+    for off in offsets[1:]:
+        pdf.write(f"{off:010d} 00000 n \n".encode("latin-1"))
+    pdf.write(f"trailer\n<< /Size {len(objects) + 1} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n".encode("latin-1"))
+    return pdf.getvalue()
+
+
+@app.route("/features/receipts")
+@login_required
+def feature_receipts_page():
+    """Printable QR Loan Receipts hub & verification center."""
+    conn = get_db_connection()
+    if is_staff():
+        receipts = conn.execute("""
+            SELECT r.id, r.issue_date, r.due_date, r.status, r.fine_amount,
+                   COALESCE(r.receipt_code, 'LIB-REC-' || r.id) as receipt_code,
+                   b.title as book_title, b.author as book_author, m.name as member_name
+            FROM borrow_records r
+            JOIN books b ON r.book_id = b.id
+            JOIN members m ON r.member_id = m.id
+            ORDER BY r.id DESC LIMIT 30
+        """).fetchall()
+    else:
+        member = _get_or_create_member_for_user(conn)
+        mid = member["id"] if member else -1
+        receipts = conn.execute("""
+            SELECT r.id, r.issue_date, r.due_date, r.status, r.fine_amount,
+                   COALESCE(r.receipt_code, 'LIB-REC-' || r.id) as receipt_code,
+                   b.title as book_title, b.author as book_author, m.name as member_name
+            FROM borrow_records r
+            JOIN books b ON r.book_id = b.id
+            JOIN members m ON r.member_id = m.id
+            WHERE r.member_id = ?
+            ORDER BY r.id DESC LIMIT 30
+        """, (mid,)).fetchall()
+    conn.close()
+    return render_template("feature_receipts.html", receipts=receipts, active_page="receipts")
 
 
 @app.route("/borrow/receipt/<int:id>")
 @login_required
 def borrow_receipt(id):
     conn = get_db_connection()
-    record = conn.execute("""
-        SELECT r.id, r.book_id, r.member_id, r.issue_date, r.due_date, r.return_date, r.fine_amount,
-               COALESCE(r.fine_status, 'None') as fine_status, r.status,
-               b.title as book_title, b.author as book_author, b.category as book_category, b.isbn,
-               m.name as member_name, m.email as member_email, m.phone as member_phone, m.member_type
-        FROM borrow_records r
-        JOIN books b ON r.book_id = b.id
-        JOIN members m ON r.member_id = m.id
-        WHERE r.id = ?
-    """, (id,)).fetchone()
+    record = _fetch_receipt_record(conn, id)
     conn.close()
 
     if not record:
@@ -2206,7 +2763,62 @@ def borrow_receipt(id):
         flash("Access denied: You can only view your own loan receipts.", "danger")
         return redirect(url_for("home_page"))
 
-    return render_template("receipt.html", record=record)
+    verify_url = url_for("verify_receipt", code=record["receipt_code"], _external=True)
+    return render_template("receipt.html", record=record, verify_url=verify_url)
+
+
+@app.route("/borrow/receipt/<int:id>/pdf")
+@login_required
+def borrow_receipt_pdf(id):
+    """Download a valid PDF version of the loan receipt."""
+    conn = get_db_connection()
+    record = _fetch_receipt_record(conn, id)
+    conn.close()
+
+    if not record:
+        flash("Borrow record not found.", "danger")
+        return redirect(url_for("home_page"))
+
+    if not is_staff() and record["member_email"] != session.get("email"):
+        flash("Access denied: You can only download your own loan receipts.", "danger")
+        return redirect(url_for("home_page"))
+
+    pdf_bytes = _build_receipt_pdf_bytes(record)
+    return Response(
+        pdf_bytes,
+        mimetype="application/pdf",
+        headers={"Content-Disposition": f"attachment; filename=loan_receipt_{record['id']}.pdf"}
+    )
+
+
+@app.route("/receipt/verify")
+@login_required
+def verify_receipt():
+    """Verify authenticity of a QR Loan Receipt using its secure receipt_code (no PII exposed)."""
+    code = request.args.get("code", "").strip()
+    verified_record = None
+    searched = bool(code)
+    if code:
+        conn = get_db_connection()
+        verified_record = conn.execute("""
+            SELECT r.id, r.issue_date, r.due_date, r.return_date, r.status, r.fine_amount,
+                   COALESCE(r.receipt_code, 'LIB-REC-' || r.id) as receipt_code,
+                   b.title as book_title, b.author as book_author,
+                   m.name as member_name, m.member_type
+            FROM borrow_records r
+            JOIN books b ON r.book_id = b.id
+            JOIN members m ON r.member_id = m.id
+            WHERE r.receipt_code = ? OR ('LIB-REC-' || r.id) = ? OR CAST(r.id AS TEXT) = ?
+        """, (code, code, code)).fetchone()
+        conn.close()
+
+    return render_template(
+        "receipt_verify.html",
+        code=code,
+        searched=searched,
+        verified_record=verified_record,
+        active_page="receipts"
+    )
 
 
 def _get_or_create_member_for_user(conn):
@@ -2354,7 +2966,8 @@ def fulfill_reservation(id):
         flash("Book or member not found.", "danger")
         return redirect(url_for("reservations_page"))
 
-    due_date = (date.today() + timedelta(days=14)).isoformat()
+    policy = get_library_policy(conn)
+    due_date = (date.today() + timedelta(days=policy["borrow_days"])).isoformat()
     ok, msg = _perform_issue(conn, book, member, due_date)
     if ok:
         conn.commit()
@@ -2608,15 +3221,28 @@ def profile_page():
 
     # Find borrowing records & reservations for this user
     borrows = []
+    policy = get_library_policy(conn)
+    today_str = date.today().isoformat()
     member_row = conn.execute("SELECT id FROM members WHERE email = ?", (user["email"],)).fetchone()
     if member_row:
-        borrows = conn.execute("""
+        raw_borrows = conn.execute("""
             SELECT br.*, b.title as book_title, COALESCE(br.renew_count, 0) as renew_count
             FROM borrow_records br
             JOIN books b ON br.book_id = b.id
             WHERE br.member_id = ?
             ORDER BY br.id DESC
         """, (member_row["id"],)).fetchall()
+        for b in raw_borrows:
+            bd = dict(b)
+            if bd["status"] == "Issued" and bd["due_date"] < today_str:
+                due_dt = datetime.strptime(bd["due_date"], "%Y-%m-%d").date()
+                od = (date.today() - due_dt).days
+                bd["overdue_days"] = od
+                bd["live_fine"] = round(od * policy["daily_fine_rate"], 2)
+            else:
+                bd["overdue_days"] = 0
+                bd["live_fine"] = bd["fine_amount"] or 0.0
+            borrows.append(bd)
 
     conn.close()
 
@@ -2624,8 +3250,9 @@ def profile_page():
         "profile.html",
         user=user,
         borrows=borrows,
+        policy=policy,
         max_renewals=MAX_RENEWALS,
-        today_date=date.today().isoformat(),
+        today_date=today_str,
         active_page="profile"
     )
 

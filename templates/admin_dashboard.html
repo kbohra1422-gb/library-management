@@ -242,9 +242,15 @@
                         </form>
                         <div style="max-height: 220px; overflow-y: auto;">
                             {% for c in categories %}
-                            <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: 0.88rem;">
-                                <a href="{{ url_for('category_page', slug=c.slug) }}" style="text-decoration: none; color: var(--text-primary); font-weight: 600;">{{ c.icon }} {{ c.name }}</a>
+                            <div style="display: flex; justify-content: space-between; align-items: center; padding: 6px 0; border-bottom: 1px solid var(--border-subtle); font-size: 0.88rem; gap: 6px;">
+                                <a href="{{ url_for('category_page', slug=c.slug) }}" style="text-decoration: none; color: var(--text-primary); font-weight: 600; flex: 1;">{{ c.icon }} {{ c.name }}</a>
                                 <span class="badge badge-category">{{ c.book_count }}</span>
+                                {% if current_user.role == 'Admin' and c.book_count == 0 %}
+                                <form action="{{ url_for('admin_delete_category', id=c.id) }}" method="POST" style="display:inline;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-danger" style="padding: 2px 7px; font-size: 0.72rem;" onclick="return confirm('Delete empty category {{ c.name }}?')">🗑️</button>
+                                </form>
+                                {% endif %}
                             </div>
                             {% endfor %}
                         </div>

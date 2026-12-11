@@ -3,24 +3,26 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>📖 Online E-Book Reader - {{ book.title }}</title>
+    <title>📖 E-Book Reader - {{ book.title }}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
     <style>
         body, html {
             height: 100%;
             margin: 0;
-            overflow: hidden;
             background: #0f172a;
             color: #f8fafc;
+            display: flex;
+            flex-direction: column;
         }
         .reader-header {
-            background: rgba(15, 23, 42, 0.95);
-            backdrop-filter: blur(12px);
-            padding: 0.8rem 1.5rem;
+            background: rgba(15, 23, 42, 0.96);
+            padding: 0.75rem 1.25rem;
             display: flex;
             justify-content: space-between;
             align-items: center;
-            border-bottom: 1px solid rgba(255,255,255,0.1);
+            flex-wrap: wrap;
+            gap: 0.75rem;
+            border-bottom: 1px solid rgba(255,255,255,0.12);
         }
         .reader-title {
             display: flex;
@@ -29,42 +31,179 @@
         }
         .reader-title h2 {
             margin: 0;
-            font-size: 1.2rem;
+            font-size: 1.1rem;
             color: #ffffff;
         }
         .reader-title span {
-            font-size: 0.88rem;
+            font-size: 0.84rem;
             color: #94a3b8;
         }
-        .reader-frame-container {
-            height: calc(100vh - 65px);
-            width: 100%;
+        .reader-controls {
+            display: flex;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
         }
-        iframe {
+        .reader-ctrl-btn {
+            background: rgba(255,255,255,0.1);
+            color: #fff;
+            border: 1px solid rgba(255,255,255,0.16);
+            border-radius: 8px;
+            padding: 6px 11px;
+            font-size: 0.84rem;
+            font-weight: 600;
+            cursor: pointer;
+            text-decoration: none;
+        }
+        .reader-ctrl-btn:hover {
+            background: #2563eb;
+            border-color: #2563eb;
+        }
+        .reader-stage {
+            flex: 1;
+            overflow: auto;
+            display: flex;
+            justify-content: center;
+            align-items: flex-start;
+            padding: 1rem;
+            background: #1e293b;
+        }
+        #pdf-canvas {
+            background: #fff;
+            box-shadow: 0 18px 45px rgba(0,0,0,0.45);
+            border-radius: 6px;
+            max-width: 100%;
+        }
+        #pdf-iframe {
             width: 100%;
-            height: 100%;
+            height: calc(100vh - 86px);
             border: none;
+            border-radius: 6px;
+            background: #fff;
         }
     </style>
 </head>
 <body>
 
-    <div class="reader-header">
+    <div class="reader-header" id="reader-container">
         <div class="reader-title">
-            <a href="/home" class="btn btn-secondary btn-sm" style="background: rgba(255,255,255,0.1); color: #fff; border: none;">⬅️ Back to Library</a>
+            <a href="/ebooks" class="reader-ctrl-btn">⬅️ E-Books</a>
             <div>
                 <h2>📖 {{ book.title }}</h2>
-                <span>by {{ book.author }} &bull; E-Book Digital Edition</span>
+                <span>by {{ book.author }}</span>
             </div>
         </div>
-        <div>
-            <a href="{{ book.pdf_url }}" download class="btn btn-primary btn-sm">⬇️ Download PDF</a>
+
+        <div class="reader-controls">
+            <button type="button" class="reader-ctrl-btn" id="btn-prev-page" onclick="prevPage()">⬅️ Prev</button>
+            <span id="page-indicator" style="font-size: 0.85rem; padding: 0 6px; color: #cbd5e1;">Page <strong id="page-num">1</strong> / <span id="page-count">1</span></span>
+            <button type="button" class="reader-ctrl-btn" id="btn-next-page" onclick="nextPage()">Next ➡️</button>
+
+            <button type="button" class="reader-ctrl-btn" onclick="zoomOut()">➖ Zoom Out</button>
+            <span id="zoom-label" style="font-size: 0.84rem; min-width: 44px; text-align: center;">100%</span>
+            <button type="button" class="reader-ctrl-btn" onclick="zoomIn()">➕ Zoom In</button>
+
+            <button type="button" class="reader-ctrl-btn" onclick="toggleFullscreen()">⛶ Fullscreen</button>
+            <a href="{{ stream_url }}" download class="reader-ctrl-btn" style="background:#2563eb; border-color:#2563eb;">⬇️ Download</a>
         </div>
     </div>
 
-    <div class="reader-frame-container">
-        <iframe src="{{ book.pdf_url }}" title="E-Book Reader Frame"></iframe>
+    <div class="reader-stage" id="reader-stage">
+        {% if is_local_pdf %}
+            <canvas id="pdf-canvas"></canvas>
+            <iframe id="pdf-iframe" src="{{ stream_url }}" title="E-Book Reader Frame" style="display:none;"></iframe>
+        {% else %}
+            <!-- External URL embed (supports zoom scaling & fullscreen) -->
+            <iframe id="pdf-iframe" src="{{ book.pdf_url }}" title="E-Book Reader Frame" data-pdf-url="{{ book.pdf_url }}"></iframe>
+        {% endif %}
     </div>
 
+    {% if is_local_pdf %}
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    {% endif %}
+    <script>
+        let pdfDoc = null;
+        let pageNum = 1;
+        let zoomLevel = 1.0;
+        const isLocal = {{ 'true' if is_local_pdf else 'false' }};
+        const streamUrl = "{{ stream_url }}";
+
+        function updateZoomLabel() {
+            document.getElementById('zoom-label').textContent = Math.round(zoomLevel * 100) + '%';
+        }
+
+        function renderPage(num) {
+            if (!pdfDoc) return;
+            pdfDoc.getPage(num).then(function(page) {
+                const viewport = page.getViewport({ scale: zoomLevel * 1.25 });
+                const canvas = document.getElementById('pdf-canvas');
+                const ctx = canvas.getContext('2d');
+                canvas.height = viewport.height;
+                canvas.width = viewport.width;
+                page.render({ canvasContext: ctx, viewport: viewport });
+                document.getElementById('page-num').textContent = num;
+            });
+        }
+
+        function prevPage() {
+            if (pdfDoc && pageNum > 1) {
+                pageNum--;
+                renderPage(pageNum);
+            }
+        }
+
+        function nextPage() {
+            if (pdfDoc && pageNum < pdfDoc.numPages) {
+                pageNum++;
+                renderPage(pageNum);
+            }
+        }
+
+        function zoomIn() {
+            zoomLevel = Math.min(2.5, zoomLevel + 0.2);
+            updateZoomLabel();
+            if (pdfDoc) {
+                renderPage(pageNum);
+            } else {
+                const frame = document.getElementById('pdf-iframe');
+                if (frame) frame.style.transform = 'scale(' + zoomLevel + ')';
+            }
+        }
+
+        function zoomOut() {
+            zoomLevel = Math.max(0.6, zoomLevel - 0.2);
+            updateZoomLabel();
+            if (pdfDoc) {
+                renderPage(pageNum);
+            } else {
+                const frame = document.getElementById('pdf-iframe');
+                if (frame) frame.style.transform = 'scale(' + zoomLevel + ')';
+            }
+        }
+
+        function toggleFullscreen() {
+            if (!document.fullscreenElement) {
+                document.documentElement.requestFullscreen().catch(() => {});
+            } else {
+                document.exitFullscreen().catch(() => {});
+            }
+        }
+
+        if (isLocal && typeof pdfjsLib !== 'undefined') {
+            pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+            pdfjsLib.getDocument(streamUrl).promise.then(function(doc) {
+                pdfDoc = doc;
+                document.getElementById('page-count').textContent = pdfDoc.numPages;
+                renderPage(pageNum);
+            }).catch(function() {
+                // Fallback to native browser iframe viewer if PDF.js worker cannot load offline
+                document.getElementById('pdf-canvas').style.display = 'none';
+                document.getElementById('pdf-iframe').style.display = 'block';
+            });
+        } else if (isLocal) {
+            document.getElementById('pdf-canvas').style.display = 'none';
+            document.getElementById('pdf-iframe').style.display = 'block';
+        }
+    </script>
 </body>
 </html>

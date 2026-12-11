@@ -53,7 +53,7 @@ class LibManagerTestCase(unittest.TestCase):
         tables = [row[0] for row in conn.execute("SELECT name FROM sqlite_master WHERE type='table'").fetchall()]
         conn.close()
 
-        expected = ["users", "books", "members", "borrow_records", "reservations", "reviews", "audit_logs", "favorites", "categories", "authors", "purchase_records"]
+        expected = ["users", "books", "members", "borrow_records", "reservations", "reviews", "audit_logs", "favorites", "categories", "authors", "purchase_records", "library_settings"]
         for table in expected:
             self.assertIn(table, tables, f"Expected table '{table}' was not created.")
 
@@ -328,7 +328,7 @@ class LibManagerTestCase(unittest.TestCase):
             "password": "student123"
         }, follow_redirects=True)
 
-        for route in ["/members", "/borrow", "/analytics", "/audit-logs", "/admin/backup", "/api/v1/members"]:
+        for route in ["/admin", "/members", "/borrow", "/audit-logs", "/admin/backup", "/api/v1/members"]:
             resp = self.client.get(route)
             self.assertEqual(resp.status_code, 302, f"Expected redirect for student on {route}")
             self.assertIn("/home", resp.headers["Location"])
@@ -598,6 +598,119 @@ class LibManagerTestCase(unittest.TestCase):
         self.client.post("/admin/categories/add", data={"name": "Art & Design", "icon": "🎨"}, follow_redirects=True)
         sort_resp = self.client.get("/books?sort=oldest")
         self.assertEqual(sort_resp.status_code, 200)
+
+    def test_six_core_capabilities_and_interactive_pages(self):
+        """Verify all 6 Core Capabilities cards on /home and their live feature routes."""
+        self.login_admin()
+        home_resp = self.client.get("/home")
+        self.assertEqual(home_resp.status_code, 200)
+        self.assertIn(b"Explore Feature", home_resp.data)
+        self.assertIn(b"featureModalBackdrop", home_resp.data)
+
+        for route in ["/features/isbn", "/ebooks", "/features/fines", "/features/rbac", "/analytics", "/features/receipts"]:
+            r = self.client.get(route)
+            self.assertEqual(r.status_code, 200, f"Feature route {route} failed")
+
+    def test_isbn_validation_and_save(self):
+        """Verify invalid ISBN returns 400 JSON error and /features/isbn/save persists book."""
+        self.login_admin()
+        bad = self.client.get("/api/isbn/12345")
+        self.assertEqual(bad.status_code, 400)
+        self.assertFalse(bad.get_json()["success"])
+
+        save_resp = self.client.post("/features/isbn/save", data={
+            "isbn": "9780134494166",
+            "title": "Clean Architecture ISBN Test",
+            "author": "Robert C. Martin",
+            "publisher": "Pearson",
+            "publication_year": "2017",
+            "category": "Science & Technology",
+            "total_copies": "2"
+        }, follow_redirects=True)
+        self.assertEqual(save_resp.status_code, 200)
+        self.assertIn(b"Clean Architecture ISBN Test", save_resp.data)
+
+    def test_protected_pdf_upload_reader_and_auth_guard(self):
+        """Verify PDFs upload to protected storage, stream only when logged in, and render reader controls."""
+        self.login_admin()
+        sample_pdf = b"%PDF-1.4\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF"
+        up_resp = self.client.post("/ebooks/upload", data={
+            "title": "Secure PDF Guide",
+            "author": "Admin Author",
+            "category": "Science & Technology",
+            "pdf_file": (io.BytesIO(sample_pdf), "secure_guide.pdf")
+        }, content_type="multipart/form-data", follow_redirects=True)
+        self.assertEqual(up_resp.status_code, 200)
+        self.assertIn(b"Open Book", up_resp.data)
+
+        conn = library_app.get_db_connection()
+        book = conn.execute("SELECT * FROM books WHERE title = 'Secure PDF Guide'").fetchone()
+        conn.close()
+        self.assertIsNotNone(book)
+        self.assertTrue(book["pdf_url"].startswith("protected://"))
+
+        reader_resp = self.client.get(f"/reader/{book['id']}")
+        self.assertEqual(reader_resp.status_code, 200)
+        self.assertIn(b"Zoom In", reader_resp.data)
+        self.assertIn(b"Fullscreen", reader_resp.data)
+
+        stream_resp = self.client.get(f"/ebooks/stream/{book['id']}")
+        self.assertEqual(stream_resp.status_code, 200)
+        self.assertTrue(stream_resp.data.startswith(b"%PDF-1.4"))
+        stream_resp.close()
+
+        # Unauthenticated stream must redirect to login
+        self.client.get("/logout")
+        unauth_stream = self.client.get(f"/ebooks/stream/{book['id']}")
+        self.assertEqual(unauth_stream.status_code, 302)
+        self.assertIn("/login", unauth_stream.headers["Location"])
+
+        fname = book["pdf_url"].replace("protected://", "", 1)
+        fpath = os.path.join(library_app.app.config["PROTECTED_PDF_FOLDER"], fname)
+        if os.path.exists(fpath):
+            os.unlink(fpath)
+
+    def test_fine_policy_25_and_qr_receipt_pdf_verification(self):
+        """Verify configurable ₹25/day fine policy, QR receipt PDF download, and verification without PII."""
+        self.login_admin()
+        self.client.post("/features/fines/policy", data={"borrow_days": "14", "daily_fine_rate": "25"}, follow_redirects=True)
+
+        conn = library_app.get_db_connection()
+        book = conn.execute("SELECT id FROM books WHERE status = 'Available' LIMIT 1").fetchone()
+        conn.execute("INSERT INTO members (name, email, member_type) VALUES ('Priya Student', 'priya@test.edu', 'Student')")
+        member = conn.execute("SELECT id FROM members WHERE email = 'priya@test.edu'").fetchone()
+        conn.commit()
+        conn.close()
+
+        past_due = (date.today() - timedelta(days=2)).isoformat()
+        self.client.post("/borrow/issue", data={"book_id": book["id"], "member_id": member["id"], "due_date": past_due})
+
+        conn = library_app.get_db_connection()
+        loan = conn.execute("SELECT * FROM borrow_records WHERE member_id = ? ORDER BY id DESC LIMIT 1", (member["id"],)).fetchone()
+        conn.close()
+        self.assertTrue(loan["receipt_code"].startswith("LIB-"))
+
+        # Check receipt view & PDF download & QR verification
+        rec_resp = self.client.get(f"/borrow/receipt/{loan['id']}")
+        self.assertEqual(rec_resp.status_code, 200)
+        self.assertIn(loan["receipt_code"].encode(), rec_resp.data)
+        self.assertNotIn(b"admin123", rec_resp.data)
+
+        pdf_resp = self.client.get(f"/borrow/receipt/{loan['id']}/pdf")
+        self.assertEqual(pdf_resp.status_code, 200)
+        self.assertEqual(pdf_resp.mimetype, "application/pdf")
+        self.assertTrue(pdf_resp.data.startswith(b"%PDF-1.4"))
+
+        ver_resp = self.client.get(f"/receipt/verify?code={loan['receipt_code']}")
+        self.assertEqual(ver_resp.status_code, 200)
+        self.assertIn(b"Authentic Loan Receipt Verified", ver_resp.data)
+
+        # Return 2 days overdue at ₹25/day -> ₹50.00
+        self.client.get(f"/borrow/return/{loan['id']}", follow_redirects=True)
+        conn = library_app.get_db_connection()
+        ret = conn.execute("SELECT fine_amount FROM borrow_records WHERE id = ?", (loan["id"],)).fetchone()
+        conn.close()
+        self.assertEqual(ret["fine_amount"], 50.0)
 
 
 if __name__ == "__main__":

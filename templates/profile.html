@@ -135,6 +135,7 @@
                                     <th>Book Title</th>
                                     <th>Issue Date</th>
                                     <th>Due Date</th>
+                                    <th>Fine</th>
                                     <th>Status</th>
                                     <th>Action</th>
                                 </tr>
@@ -147,7 +148,14 @@
                                     <td>
                                         {{ b.due_date }}
                                         {% if b.status == 'Issued' and b.due_date < today_date %}
-                                            <span style="background: #ef4444; color: #fff; padding: 1px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">OVERDUE</span>
+                                            <span style="background: #ef4444; color: #fff; padding: 1px 6px; border-radius: 4px; font-size: 0.72rem; font-weight: 700;">{{ b.overdue_days }}d OVERDUE</span>
+                                        {% endif %}
+                                    </td>
+                                    <td>
+                                        {% if b.live_fine > 0 %}
+                                            <strong style="color: #ef4444;">₹{{ "%.2f"|format(b.live_fine) }}</strong>
+                                        {% else %}
+                                            <span style="color: var(--text-muted);">₹0.00</span>
                                         {% endif %}
                                     </td>
                                     <td>

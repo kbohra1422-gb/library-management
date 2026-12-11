@@ -1,0 +1,75 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QR Receipt Verification &bull; LibManager Pro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% include 'navbar.html' %}
+
+    <div class="container" style="max-width: 720px;">
+        <div class="hero-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 class="hero-title">✅ QR Receipt Verification</h1>
+                <p class="hero-subtitle">Verify authenticity of a loan receipt using its secure opaque reference code.</p>
+            </div>
+            <a href="/features/receipts" class="btn btn-secondary">⬅️ Back to Receipts</a>
+        </div>
+
+        <div class="card" style="margin-bottom: 1.5rem;">
+            <form action="{{ url_for('verify_receipt') }}" method="GET" style="display: flex; gap: 8px; flex-wrap: wrap;">
+                <input type="text" name="code" value="{{ code }}" class="form-control" placeholder="Enter Receipt Ref (e.g. LIB-2026-0001-XXXX) or Loan ID" style="flex: 1; min-width: 220px;" required>
+                <button type="submit" class="btn btn-primary">Verify</button>
+            </form>
+        </div>
+
+        {% if searched %}
+            {% if verified_record %}
+            <div class="card" style="border-left: 5px solid var(--success);">
+                <h3 style="color: var(--success); margin-bottom: 0.75rem;">✅ Authentic Loan Receipt Verified</h3>
+                <p><strong>Receipt Reference:</strong> <code>{{ verified_record.receipt_code }}</code> (Loan #{{ verified_record.id }})</p>
+                <p><strong>Book:</strong> {{ verified_record.book_title }} &mdash; {{ verified_record.book_author }}</p>
+                <p><strong>Borrower:</strong> {{ verified_record.member_name }} ({{ verified_record.member_type }})</p>
+                <p><strong>Borrowed:</strong> {{ verified_record.issue_date }} &bull; <strong>Due:</strong> {{ verified_record.due_date }}</p>
+                <p><strong>Status:</strong> <span class="badge {% if verified_record.status == 'Issued' %}badge-borrowed{% else %}badge-available{% endif %}">{{ verified_record.status }}</span> &bull; <strong>Fine:</strong> ₹{{ "%.2f"|format(verified_record.fine_amount or 0) }}</p>
+                <div style="margin-top: 1rem; display: flex; gap: 8px;">
+                    <a href="{{ url_for('borrow_receipt', id=verified_record.id) }}" class="btn btn-sm btn-primary">👁️ View Full Receipt</a>
+                    <a href="{{ url_for('borrow_receipt_pdf', id=verified_record.id) }}" class="btn btn-sm btn-secondary">⬇️ Download PDF</a>
+                </div>
+            </div>
+            {% else %}
+            <div class="card" style="border-left: 5px solid var(--danger);">
+                <h3 style="color: var(--danger); margin-bottom: 0.4rem;">❌ Receipt Not Found</h3>
+                <p style="color: var(--text-secondary);">No loan record matched reference <code>{{ code }}</code>. Please double-check the receipt code.</p>
+            </div>
+            {% endif %}
+        {% endif %}
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Pro &bull; QR Receipt Verification</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const i = document.getElementById('theme-icon'), l = document.getElementById('theme-label');
+            if (i && l) { i.textContent = t === 'dark' ? '☀️' : '🌙'; l.textContent = t === 'dark' ? 'Light' : 'Dark'; }
+        }
+        function toggleTheme() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const n = t === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', n);
+            localStorage.setItem('theme', n);
+            updateThemeUI();
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>

@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Digital E-Books &amp; PDF Reader &bull; LibManager Pro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% set active_page = 'ebooks' %}
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="hero-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 class="hero-title">📖 Digital E-Books Library</h1>
+                <p class="hero-subtitle">Authorized access to uploaded PDF textbooks and digital books with built-in page navigation, zoom, and fullscreen reader.</p>
+            </div>
+            <a href="/home#core-capabilities" class="btn btn-secondary">⬅️ Back to Core Capabilities</a>
+        </div>
+
+        <div class="grid-layout" {% if not current_user.is_staff %}style="grid-template-columns: 1fr;"{% endif %}>
+            {% if current_user.is_staff %}
+            <!-- Left: Admin Upload PDF Book -->
+            <div class="card">
+                <h3 class="card-title">📤 Upload PDF E-Book</h3>
+                <p style="font-size: 0.85rem; color: var(--text-secondary); margin-bottom: 1rem;">
+                    Uploaded PDFs are stored securely in <code>protected_uploads/pdfs/</code> and accessible only to logged-in library users.
+                </p>
+                <form action="{{ url_for('ebooks_upload') }}" method="POST" enctype="multipart/form-data">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+
+                    <div class="form-group">
+                        <label for="existing_book_id">Attach to Existing Catalog Book (Optional)</label>
+                        <select id="existing_book_id" name="existing_book_id" class="form-control">
+                            <option value="">-- Or create a new E-Book below --</option>
+                            {% for b in all_books %}
+                                <option value="{{ b.id }}">{{ b.title }} ({{ b.author }})</option>
+                            {% endfor %}
+                        </select>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="eb_title">New E-Book Title (if creating new)</label>
+                        <input type="text" id="eb_title" name="title" class="form-control" placeholder="e.g. Python Handbook">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="eb_author">Author Name</label>
+                        <input type="text" id="eb_author" name="author" class="form-control" placeholder="e.g. Mark Lutz">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="eb_category">Category</label>
+                        <input list="eb-cat-list" id="eb_category" name="category" class="form-control" value="Science & Technology">
+                        <datalist id="eb-cat-list">
+                            {% for c in category_meta %}
+                                <option value="{{ c.name }}">
+                            {% endfor %}
+                        </datalist>
+                    </div>
+
+                    <div class="form-group">
+                        <label for="eb_pdf_file">📄 Select PDF File *</label>
+                        <input type="file" id="eb_pdf_file" name="pdf_file" class="form-control" accept=".pdf">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="eb_pdf_url">🔗 Or External PDF URL</label>
+                        <input type="url" id="eb_pdf_url" name="pdf_url" class="form-control" placeholder="https://example.com/ebook.pdf">
+                    </div>
+
+                    <div class="form-group">
+                        <label for="eb_cover_file">🖼️ Cover Image (Optional)</label>
+                        <input type="file" id="eb_cover_file" name="cover_file" class="form-control" accept=".jpg,.jpeg,.png,.webp">
+                    </div>
+
+                    <button type="submit" class="btn btn-primary btn-block">🔒 Upload &amp; Publish E-Book</button>
+                </form>
+            </div>
+            {% endif %}
+
+            <!-- Right: Uploaded E-Books Collection -->
+            <div>
+                <div class="card" style="margin-bottom: 1.25rem; padding: 1rem 1.25rem;">
+                    <form method="GET" action="/ebooks" style="display: flex; gap: 8px; flex-wrap: wrap;">
+                        <input type="text" name="q" value="{{ search_query }}" class="form-control" placeholder="🔍 Search E-Books by title, author, category..." style="flex: 1; min-width: 220px;">
+                        <button type="submit" class="btn btn-primary">Search</button>
+                        {% if search_query %}
+                            <a href="/ebooks" class="btn btn-secondary">Reset</a>
+                        {% endif %}
+                    </form>
+                </div>
+
+                {% if ebooks %}
+                    <div class="books-cards-grid">
+                        {% for book in ebooks %}
+                        <div class="book-card">
+                            <div class="book-card-cover">
+                                <a href="{{ url_for('e_book_reader', book_id=book.id) }}" style="display:block; width:100%; height:100%;">
+                                    <img src="{{ book.cover_url or url_for('static', filename='images/cover-fallback.svg') }}"
+                                         alt="{{ book.title }}"
+                                         onerror="this.onerror=null;this.src='{{ url_for('static', filename='images/cover-fallback.svg') }}';">
+                                </a>
+                                <div class="book-card-badges">
+                                    <span class="badge" style="background: rgba(37, 99, 235, 0.92); color: #fff; font-size: 0.72rem;">📄 PDF E-Book</span>
+                                </div>
+                            </div>
+                            <div class="book-card-body">
+                                <span class="book-card-category">{{ book.category }}</span>
+                                <h4 class="book-card-title">{{ book.title }}</h4>
+                                <p class="book-card-author">By {{ book.author }}</p>
+                                <div class="book-card-actions">
+                                    <a href="{{ url_for('e_book_reader', book_id=book.id) }}" class="btn btn-primary btn-sm btn-block" style="text-align:center;">
+                                        📖 Open Book
+                                    </a>
+                                    <a href="{{ url_for('book_detail_page', book_id=book.id) }}" class="btn btn-secondary btn-sm" title="Book Details">ℹ️</a>
+                                </div>
+                            </div>
+                        </div>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <div class="card empty-state">
+                        <div class="empty-icon">📖</div>
+                        <p>No PDF E-Books uploaded yet.{% if current_user.is_staff %} Use the upload form on the left to publish your first digital PDF book!{% endif %}</p>
+                    </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Pro &bull; Protected E-Books Library</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const i = document.getElementById('theme-icon'), l = document.getElementById('theme-label');
+            if (i && l) { i.textContent = t === 'dark' ? '☀️' : '🌙'; l.textContent = t === 'dark' ? 'Light' : 'Dark'; }
+        }
+        function toggleTheme() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const n = t === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', n);
+            localStorage.setItem('theme', n);
+            updateThemeUI();
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>

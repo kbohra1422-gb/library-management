@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Printable QR Loan Receipts &bull; LibManager Pro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="hero-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 class="hero-title">🧾 Printable QR Loan Receipts</h1>
+                <p class="hero-subtitle">View, print, download as PDF, or verify secure QR loan receipts without exposing sensitive credentials.</p>
+            </div>
+            <a href="/home#core-capabilities" class="btn btn-secondary">⬅️ Back to Core Capabilities</a>
+        </div>
+
+        <!-- QR Code Verification Box -->
+        <div class="card" style="margin-bottom: 1.5rem;">
+            <h3 class="card-title">🔎 QR Code / Receipt Reference Verification</h3>
+            <form action="{{ url_for('verify_receipt') }}" method="GET" style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                <input type="text" name="code" class="form-control" placeholder="Enter Receipt Ref (e.g. LIB-2026-0001-A1B2) or Loan ID..." style="flex: 1; min-width: 240px;" required>
+                <button type="submit" class="btn btn-primary">✅ Verify QR Receipt</button>
+            </form>
+        </div>
+
+        <div class="card">
+            <h3 class="card-title">📄 Available Loan Receipts ({{ receipts|length }})</h3>
+            <div class="table-wrapper">
+                {% if receipts %}
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Loan ID</th>
+                            <th>Receipt Ref</th>
+                            <th>Book</th>
+                            <th>Student / Member</th>
+                            <th>Borrow / Due Date</th>
+                            <th>Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in receipts %}
+                        <tr>
+                            <td><strong>#{{ r.id }}</strong></td>
+                            <td><code>{{ r.receipt_code }}</code></td>
+                            <td>
+                                <strong>{{ r.book_title }}</strong>
+                                <div style="font-size: 0.8em; color: var(--text-muted);">{{ r.book_author }}</div>
+                            </td>
+                            <td>{{ r.member_name }}</td>
+                            <td>{{ r.issue_date }} &rarr; {{ r.due_date }}</td>
+                            <td><span class="badge {% if r.status == 'Issued' %}badge-borrowed{% else %}badge-available{% endif %}">{{ r.status }}</span></td>
+                            <td>
+                                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                    <a href="{{ url_for('borrow_receipt', id=r.id) }}" class="btn btn-sm btn-primary">👁️ View Receipt</a>
+                                    <a href="{{ url_for('borrow_receipt_pdf', id=r.id) }}" class="btn btn-sm btn-secondary">⬇️ PDF</a>
+                                    <a href="{{ url_for('verify_receipt', code=r.receipt_code) }}" class="btn btn-sm btn-secondary">✅ Verify</a>
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}
+                <div class="empty-state">
+                    <div class="empty-icon">🧾</div>
+                    <p>No loan receipts generated yet. Borrow any book from the catalog to automatically generate a QR loan receipt!</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Pro &bull; Printable QR Loan Receipts</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const i = document.getElementById('theme-icon'), l = document.getElementById('theme-label');
+            if (i && l) { i.textContent = t === 'dark' ? '☀️' : '🌙'; l.textContent = t === 'dark' ? 'Light' : 'Dark'; }
+        }
+        function toggleTheme() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const n = t === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', n);
+            localStorage.setItem('theme', n);
+            updateThemeUI();
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>

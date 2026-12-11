@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Role-Based Access Control &bull; LibManager Pro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="hero-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 class="hero-title">👥 Role-Based Access Control (RBAC)</h1>
+                <p class="hero-subtitle">
+                    Signed in as <strong>@{{ current_user.username }}</strong> &bull;
+                    Active Role: <span class="role-badge role-{{ current_user.role|lower }}">{{ current_user.role }}</span>
+                </p>
+            </div>
+            <a href="/home#core-capabilities" class="btn btn-secondary">⬅️ Back to Core Capabilities</a>
+        </div>
+
+        <!-- Permission Matrix -->
+        <div class="card" style="margin-bottom: 1.75rem;">
+            <h3 class="card-title">🔐 Backend-Enforced Role Permissions Matrix</h3>
+            <div class="table-wrapper">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Capability / Permission</th>
+                            <th>👑 Admin</th>
+                            <th>📖 Librarian</th>
+                            <th>🎓 Student</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td>Browse &amp; Search Books, Categories, E-Books</td>
+                            <td>✅ Full</td>
+                            <td>✅ Full</td>
+                            <td>✅ Full</td>
+                        </tr>
+                        <tr>
+                            <td>Borrow Available Books, Manage Favorites, View Personal Fines</td>
+                            <td>✅ Full</td>
+                            <td>✅ Full</td>
+                            <td>✅ Full</td>
+                        </tr>
+                        <tr>
+                            <td>Manage Book Inventory, Issue/Return Books, Reservations &amp; Overdue</td>
+                            <td>✅ Full</td>
+                            <td>✅ Full</td>
+                            <td>❌ Blocked</td>
+                        </tr>
+                        <tr>
+                            <td>Add &amp; Delete Categories, Configure Fine Policy</td>
+                            <td>✅ Full</td>
+                            <td>⚠️ Add Only</td>
+                            <td>❌ Blocked</td>
+                        </tr>
+                        <tr>
+                            <td>Manage Users &amp; Roles, View Audit Logs &amp; DB Backup</td>
+                            <td>✅ Full</td>
+                            <td>❌ Blocked</td>
+                            <td>❌ Blocked</td>
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+        </div>
+
+        {% if current_user.role == 'Admin' %}
+        <!-- Live User Management (Admin Only) -->
+        <div class="card">
+            <h3 class="card-title">🛠️ User &amp; Role Management (Admin Only &bull; {{ users|length }} Accounts)</h3>
+            <div class="table-wrapper">
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Username &amp; Name</th>
+                            <th>Email</th>
+                            <th>Current Role</th>
+                            <th>Change Role</th>
+                            <th>Action</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for u in users %}
+                        <tr>
+                            <td>#{{ u.id }}</td>
+                            <td>
+                                <strong>@{{ u.username }}</strong>
+                                <div style="font-size: 0.82em; color: var(--text-muted);">{{ u.full_name or '' }}</div>
+                            </td>
+                            <td>{{ u.email }}</td>
+                            <td><span class="role-badge role-{{ u.role|lower }}">{{ u.role }}</span></td>
+                            <td>
+                                <form action="{{ url_for('admin_update_user_role') }}" method="POST" style="display: flex; gap: 6px; align-items: center;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <input type="hidden" name="user_id" value="{{ u.id }}">
+                                    <select name="role" class="form-control" style="padding: 4px 8px; width: auto;">
+                                        <option value="Student" {% if u.role == 'Student' %}selected{% endif %}>Student</option>
+                                        <option value="Faculty" {% if u.role == 'Faculty' %}selected{% endif %}>Faculty</option>
+                                        <option value="Librarian" {% if u.role == 'Librarian' %}selected{% endif %}>Librarian</option>
+                                        <option value="Admin" {% if u.role == 'Admin' %}selected{% endif %}>Admin</option>
+                                    </select>
+                                    <button type="submit" class="btn btn-sm btn-primary">Save</button>
+                                </form>
+                            </td>
+                            <td>
+                                {% if u.id != current_user.id %}
+                                <form action="{{ url_for('admin_delete_user', id=u.id) }}" method="POST" style="display:inline;">
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                    <button type="submit" class="btn btn-sm btn-danger" onclick="return confirm('Delete user @{{ u.username }}?')">Delete</button>
+                                </form>
+                                {% else %}
+                                <span style="font-size: 0.82em; color: var(--text-muted);">Current Session</span>
+                                {% endif %}
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+            </div>
+        </div>
+        {% else %}
+        <div class="card">
+            <h3 class="card-title">🎓 Your Active {{ current_user.role }} Workspace</h3>
+            <p style="color: var(--text-secondary); margin-bottom: 1rem;">
+                Your account has secure access to browse the catalog, search titles, borrow available books, save favorites, read E-Books, and track your due dates &amp; fines.
+            </p>
+            <div style="display: flex; gap: 0.75rem; flex-wrap: wrap;">
+                <a href="/books" class="btn btn-primary">📚 Browse Books</a>
+                <a href="/favorites" class="btn btn-secondary">❤️ My Favorites</a>
+                <a href="/features/fines" class="btn btn-secondary">⏱️ My Due Dates &amp; Fines</a>
+                <a href="/profile" class="btn btn-secondary">👤 My Profile</a>
+            </div>
+        </div>
+        {% endif %}
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Pro &bull; Role-Based Access Control</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const i = document.getElementById('theme-icon'), l = document.getElementById('theme-label');
+            if (i && l) { i.textContent = t === 'dark' ? '☀️' : '🌙'; l.textContent = t === 'dark' ? 'Light' : 'Dark'; }
+        }
+        function toggleTheme() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const n = t === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', n);
+            localStorage.setItem('theme', n);
+            updateThemeUI();
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>

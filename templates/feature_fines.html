@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Automated Fines &amp; Due Dates &bull; LibManager Pro</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='style.css') }}">
+</head>
+<body>
+    {% include 'navbar.html' %}
+
+    <div class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="flash-messages">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}"><span>{{ message }}</span></div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        <div class="hero-header" style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 1rem;">
+            <div>
+                <h1 class="hero-title">⏱️ Automated Fines &amp; Due Dates</h1>
+                <p class="hero-subtitle">
+                    Active Policy: <strong>{{ policy.borrow_days }}-day borrowing window</strong> &bull;
+                    Overdue Fine Rate: <strong>₹{{ "%.2f"|format(policy.daily_fine_rate) }}/day</strong> (₹0.00 when returned on time).
+                </p>
+            </div>
+            <a href="/home#core-capabilities" class="btn btn-secondary">⬅️ Back to Core Capabilities</a>
+        </div>
+
+        <div class="stats-grid">
+            <div class="stat-card">
+                <div class="stat-icon icon-blue">📅</div>
+                <div class="stat-info">
+                    <h4>Borrowing Window</h4>
+                    <div class="stat-value">{{ policy.borrow_days }} Days</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon icon-amber">⚠️</div>
+                <div class="stat-info">
+                    <h4>Active Overdue</h4>
+                    <div class="stat-value">{{ active_overdue }}</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon icon-orange">💸</div>
+                <div class="stat-info">
+                    <h4>Pending / Live Fines</h4>
+                    <div class="stat-value">₹{{ "%.2f"|format(live_fine_total) }}</div>
+                </div>
+            </div>
+            <div class="stat-card">
+                <div class="stat-icon icon-green">✅</div>
+                <div class="stat-info">
+                    <h4>Fines Paid</h4>
+                    <div class="stat-value">₹{{ "%.2f"|format(paid_total) }}</div>
+                </div>
+            </div>
+        </div>
+
+        {% if current_user.role == 'Admin' %}
+        <div class="card" style="margin-bottom: 1.5rem;">
+            <h3 class="card-title">⚙️ Configure Borrowing &amp; Fine Policy (Admin Only)</h3>
+            <form action="{{ url_for('update_fine_policy') }}" method="POST" style="display: flex; gap: 1rem; flex-wrap: wrap; align-items: flex-end;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label for="borrow_days">Default Borrowing Days</label>
+                    <input type="number" id="borrow_days" name="borrow_days" class="form-control" value="{{ policy.borrow_days }}" min="1" max="90" required>
+                </div>
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label for="daily_fine_rate">Overdue Fine per Day (₹)</label>
+                    <input type="number" id="daily_fine_rate" name="daily_fine_rate" class="form-control" step="0.5" min="0" max="500" value="{{ policy.daily_fine_rate }}" required>
+                </div>
+                <button type="submit" class="btn btn-primary">💾 Save Policy</button>
+            </form>
+        </div>
+        {% endif %}
+
+        <div class="card">
+            <h3 class="card-title">📋 {% if current_user.is_staff %}All Library Borrowing &amp; Fine Records{% else %}My Due Dates &amp; Fine History{% endif %} ({{ records|length }})</h3>
+            <div class="table-wrapper">
+                {% if records %}
+                <table class="data-table">
+                    <thead>
+                        <tr>
+                            <th>Loan ID</th>
+                            <th>Book</th>
+                            {% if current_user.is_staff %}<th>Member</th>{% endif %}
+                            <th>Issued / Due</th>
+                            <th>Overdue</th>
+                            <th>Fine Amount</th>
+                            <th>Status</th>
+                            <th>Actions</th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {% for r in records %}
+                        <tr>
+                            <td>#{{ r.id }}</td>
+                            <td>
+                                <a href="{{ url_for('book_detail_page', book_id=r.book_id) }}" style="color: var(--primary); font-weight: 700; text-decoration: none;">{{ r.book_title }}</a>
+                                <div style="font-size: 0.8em; color: var(--text-muted);">{{ r.book_author }}</div>
+                            </td>
+                            {% if current_user.is_staff %}
+                            <td>{{ r.member_name }}</td>
+                            {% endif %}
+                            <td>
+                                <div>📅 {{ r.issue_date }}</div>
+                                <div style="font-size: 0.85em; font-weight: 600;">⏳ Due: {{ r.due_date }}</div>
+                            </td>
+                            <td>
+                                {% if r.overdue_days > 0 %}
+                                    <span class="badge badge-borrowed">{{ r.overdue_days }} days</span>
+                                {% else %}
+                                    <span style="color: var(--success); font-weight: 600;">On Time</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                {% if r.calculated_fine > 0 %}
+                                    <strong style="color: #ef4444;">₹{{ "%.2f"|format(r.calculated_fine) }}</strong>
+                                    {% if r.status == 'Returned' %}<span style="font-size: 0.78em;">({{ r.fine_status }})</span>{% endif %}
+                                {% else %}
+                                    <span style="color: var(--text-muted);">₹0.00</span>
+                                {% endif %}
+                            </td>
+                            <td>
+                                <span class="badge {% if r.status == 'Issued' %}badge-borrowed{% else %}badge-available{% endif %}">{{ r.status }}</span>
+                            </td>
+                            <td>
+                                <div style="display: flex; gap: 6px; flex-wrap: wrap;">
+                                    <a href="/borrow/receipt/{{ r.id }}" class="btn btn-sm btn-secondary">🧾 Receipt</a>
+                                    {% if r.status == 'Issued' %}
+                                        <form action="{{ url_for('return_self_book', id=r.id) }}" method="POST" style="display:inline;">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <button type="submit" class="btn btn-sm btn-primary" onclick="return confirm('Return {{ r.book_title }}?')">↩️ Return</button>
+                                        </form>
+                                    {% elif current_user.is_staff and r.calculated_fine > 0 and r.fine_status == 'Unpaid' %}
+                                        <form action="/borrow/fine/{{ r.id }}" method="POST" style="display:inline;">
+                                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                            <input type="hidden" name="fine_action" value="pay">
+                                            <button type="submit" class="btn btn-sm btn-success">💵 Mark Paid</button>
+                                        </form>
+                                    {% endif %}
+                                </div>
+                            </td>
+                        </tr>
+                        {% endfor %}
+                    </tbody>
+                </table>
+                {% else %}
+                <div class="empty-state">
+                    <div class="empty-icon">⏱️</div>
+                    <p>No borrowing or fine records yet. Borrow any available book from the catalog to track its due date here!</p>
+                </div>
+                {% endif %}
+            </div>
+        </div>
+    </div>
+
+    <footer class="footer">
+        <p>&copy; 2026 LibManager Pro &bull; Automated Fines &amp; Due Dates</p>
+    </footer>
+
+    <script>
+        (function() {
+            const savedTheme = localStorage.getItem('theme') || 'light';
+            document.documentElement.setAttribute('data-theme', savedTheme);
+        })();
+        function updateThemeUI() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const i = document.getElementById('theme-icon'), l = document.getElementById('theme-label');
+            if (i && l) { i.textContent = t === 'dark' ? '☀️' : '🌙'; l.textContent = t === 'dark' ? 'Light' : 'Dark'; }
+        }
+        function toggleTheme() {
+            const t = document.documentElement.getAttribute('data-theme') || 'light';
+            const n = t === 'dark' ? 'light' : 'dark';
+            document.documentElement.setAttribute('data-theme', n);
+            localStorage.setItem('theme', n);
+            updateThemeUI();
+        }
+        document.addEventListener('DOMContentLoaded', updateThemeUI);
+    </script>
+</body>
+</html>
